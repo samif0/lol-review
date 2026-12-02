@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { COLOR_THEMES } from '../ui/appearance.mjs';
 
 // Guards for the shared visual system: tokens from one stylesheet (appearance.css),
 // an 11px type floor, error text that never falls back to grey helper tokens, and
@@ -82,9 +83,11 @@ const COLOR_TOKENS = [...CALM.surfaces, ...CALM.text, ...CALM.accent, ...CALM.me
   '--raised-shadow', '--raised-border', ...CALM.tints];
 const AURA_TOKENS = ['--aura-core', '--aura-wide', '--aura-y', '--aura-rx', '--aura-ry', '--lit', '--lit-soft', '--lit-far',
   '--lit-edge', '--glow', '--composer-bg', '--composer-sky', '--composer-edge', '--composer-shadow'];
+// Warm is the base of every theme: its two blocks match any [data-theme], and the blocks after
+// them override at equal specificity (Neutral and Aura everything, a color theme its own colors).
 const BLOCKS = {
-  dark: { warm: ':root:not([data-theme]),[data-theme="warm"],[data-theme="journal"]', neutral: '[data-theme="neutral"]', aura: '[data-theme="aura"]' },
-  light: { warm: '[data-theme="warm"][data-mode="light"],[data-theme="journal"][data-mode="light"]',
+  dark: { warm: ':root:not([data-theme]),[data-theme]', neutral: '[data-theme="neutral"]', aura: '[data-theme="aura"]' },
+  light: { warm: '[data-theme][data-mode="light"]',
     neutral: '[data-theme="neutral"][data-mode="light"]', aura: '[data-theme="aura"][data-mode="light"]' },
 };
 const appearance = rules(read('appearance.css'));
@@ -218,6 +221,10 @@ test('theme-only surfaces are gated by attribute for all four themes, never by [
   }
   assert.match(css, /\[data-theme-hide~="aura"\]\{display:none!important\}/);
   assert.match(css, /:root\[data-theme="journal"\] \.own-words\{font-family:var\(--f-voice\);color:var\(--voice\)/);
+  // A color theme is gated as Warm: any theme that is not one of the four hides what Warm hides.
+  const other = ':root:not\\(\\[data-theme="warm"\\],\\[data-theme="neutral"\\],\\[data-theme="journal"\\],\\[data-theme="aura"\\]\\)';
+  assert.match(css, new RegExp(`${other} \\[data-theme-only\\]:not\\(\\[data-theme-only~="warm"\\]\\),`));
+  assert.match(css, new RegExp(`${other} \\[data-theme-hide~="warm"\\],`));
 });
 
 test('focus stays visible under forced colors: fields draw a transparent outline, never outline:none', () => {
@@ -300,4 +307,68 @@ test('small text in light modes reaches 4.5:1: clip and calm text tokens, timeli
   for (const selector of ['.vod-review-page .vp-timeline .evbar-code', '.vod-review-page .vp-timeline .evbar-nolabel::after']) {
     assert.match(vod.find(r => r.selector === selector).body, /color-mix\(in srgb,var\(--evc\) var\(--ev-code-mix\),var\(--t1\)\)/, selector);
   }
+});
+
+test('each color theme overrides only its own colors over Warm, in both modes, and stays readable', () => {
+  const at = selector => {
+    const found = appearance.map((rule, index) => ({ ...rule, index })).filter(rule => rule.selector.replace(/\s+/g, '') === selector);
+    assert.equal(found.length, 1, `exactly one ${selector} block`);
+    return found[0];
+  };
+  const token = (body, name) => new RegExp(`(?:^|[;\\s])${name}:([^;]+)`).exec(body)?.[1].trim();
+  const warm = { dark: at(BLOCKS.dark.warm), light: at(BLOCKS.light.warm) };
+  // Warm's hairlines, hovers and shadows follow --ink-rgb, so a color theme tints them with one token.
+  assert.equal(token(warm.dark.body, '--ink-rgb'), '255,248,235');
+  assert.equal(token(warm.light.body, '--ink-rgb'), '40,30,10');
+  for (const base of [warm.dark.body, warm.light.body]) {
+    for (const name of ['--hover', '--selected', '--line', '--line-strong', '--field-line', '--accent-soft', '--track', '--raised-border']) {
+      assert.match(token(base, name), /rgba\(var\(--ink-rgb\),\.\d+\)$/, name);
+    }
+  }
+  const OWN = ['--bg', '--side', '--t1', '--t2', '--t3', '--accent', '--accent-ink', '--accent-soft', '--focus', '--accent-mark', '--ev-kill',
+    '--ink-rgb', '--primary-rgb', '--bg-rgb'];
+  const HEX = /^#[0-9a-f]{6}$/;
+  const triple = color => channels(color).join(',');
+  const looks = new Set(), swatches = new Set();
+  assert.equal(COLOR_THEMES.length, 20);
+  for (const theme of COLOR_THEMES) {
+    const dark = at(`[data-theme="${theme}"]`), light = at(`[data-theme="${theme}"][data-mode="light"]`);
+    assert.ok(dark.index > warm.light.index && light.index > warm.light.index, `${theme} comes after the Warm base`);
+    assert.deepEqual(declared(dark.body).sort(), [...OWN, '--raised', '--field', '--swatch'].sort(), `${theme} dark`);
+    assert.deepEqual(declared(light.body).sort(), [...OWN, '--playhead'].sort(), `${theme} light (raised surfaces stay Warm's white)`);
+    assert.match(token(dark.body, '--swatch'), /^linear-gradient\(90deg(?:,#[0-9a-f]{6}){5}\)$/, `${theme} palette`);
+    swatches.add(token(dark.body, '--swatch'));
+    for (const [mode, own, base] of [['dark', dark.body, warm.dark.body], ['light', light.body, warm.light.body]]) {
+      const read = name => token(own, name) ?? token(base, name);
+      const where = `${theme} ${mode}`;
+      for (const name of ['--bg', '--side', '--raised', '--t1', '--t2', '--t3', '--accent', '--accent-ink', '--focus']) assert.match(read(name), HEX, `${where} ${name}`);
+      looks.add(`${mode} ${read('--bg')} ${read('--accent')}`);
+      assert.equal(read('--accent-mark'), read('--t1'), `${where}: the brand mark is never tinted`);
+      assert.equal(read('--ev-kill'), read('--t1'), where);
+      assert.equal(token(own, '--primary-rgb'), triple(read('--accent')), where);
+      assert.equal(token(own, '--bg-rgb'), triple(read('--bg')), where);
+      assert.equal(token(own, '--accent-soft').replace(/,\.\d+\)$/, ''), `rgba(${triple(read('--accent'))}`, where);
+      assert.match(token(own, '--ink-rgb'), /^\d+,\d+,\d+$/, where);
+      const surfaces = ['--bg', '--side', '--raised'].map(read);
+      for (const surface of surfaces) {
+        // Text, the accent as text, and the meaning colors inherited from Warm.
+        for (const name of ['--t1', '--t2', '--t3', '--accent', '--win', '--loss', '--ok', '--danger', '--pending']) {
+          assert.ok(contrast(read(name), surface) >= 4.5, `${where} ${name} on ${surface}: ${contrast(read(name), surface).toFixed(2)}`);
+        }
+        assert.ok(contrast(read('--focus'), surface) >= 3, `${where} focus ring on ${surface}`);
+      }
+      assert.ok(contrast(read('--accent-ink'), read('--accent')) >= 4.5, `${where} text on the accent`);
+      if (mode === 'dark') continue;
+      assert.equal(read('--playhead'), read('--t1'), where);
+      for (const name of ['--mk-clip-text', '--calm-text']) {
+        for (const surface of surfaces) assert.ok(contrast(read(name), surface) >= 4.5, `${where} ${name} on ${surface}`);
+      }
+      const mix = parseFloat(read('--ev-code-mix')) / 100;
+      for (const event of ['--ev-recall', '--ev-structure', '--mk-clip', '--mk-note', '--ev-dragon', '--ev-void']) {
+        assert.ok(contrast(mixHex(read(event), read('--t1'), mix), read('--bg')) >= 4.5, `${where} ${event} timeline code`);
+      }
+    }
+  }
+  assert.equal(swatches.size, COLOR_THEMES.length, 'every palette is its own');
+  assert.equal(looks.size, COLOR_THEMES.length * 2, 'no two color themes share a background and an accent');
 });
