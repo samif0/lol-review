@@ -1,4 +1,4 @@
-// Appearance: the theme (Warm, Neutral, Journal, Aura) and the mode (follow Windows,
+// Appearance: the theme (Warm, Neutral, Journal, Aura or a color theme) and the mode (follow Windows,
 // dark or light) for every page. One renderer-local localStorage entry holds the
 // choice, so nav-prepaint.js can apply it synchronously before the first paint of the
 // shell and of every framed page; the sidecar config is untouched. nav-prepaint.js is
@@ -17,18 +17,23 @@ export const APPEARANCE_EVENT = 'revu:appearance';
  * launch opens in the saved look, as the Settings copy promises.
  */
 export const UNSAVED_ATTRIBUTE = 'data-appearance-unsaved';
-export const THEMES = Object.freeze(['warm', 'neutral', 'journal', 'aura']);
+/** Color themes: Warm with their own surfaces, ink and one accent (appearance.css). */
+export const COLOR_THEMES = Object.freeze(['afterglow', 'seashell', 'shoreline', 'porcelain', 'lantern', 'brass', 'lakeside',
+  'lagoon', 'canopy', 'fern', 'marsh', 'olive', 'walnut', 'overcast', 'pewter', 'clay', 'coral', 'patina', 'mulberry', 'garnet']);
+export const THEMES = Object.freeze(['warm', 'neutral', 'journal', 'aura', ...COLOR_THEMES]);
 export const MODES = Object.freeze(['system', 'dark', 'light']);
 export const DAYPARTS = Object.freeze(['morning', 'day', 'evening', 'night']);
 // Changing the default mode to 'system' is a one-line change here and in nav-prepaint.js.
 export const DEFAULT_THEME = 'warm';
 export const DEFAULT_MODE = 'dark';
 /** Faces preloaded before first paint: the active theme's body and display faces. */
+const SERIF_FACES = Object.freeze(['instrument-sans', 'source-serif-4-roman']);
 export const FONT_PRELOADS = Object.freeze({
-  warm: Object.freeze(['instrument-sans', 'source-serif-4-roman']),
+  warm: SERIF_FACES,
   neutral: Object.freeze(['geist']),
-  journal: Object.freeze(['instrument-sans', 'source-serif-4-roman']),
-  aura: Object.freeze(['instrument-sans', 'source-serif-4-roman']),
+  journal: SERIF_FACES,
+  aura: SERIF_FACES,
+  ...Object.fromEntries(COLOR_THEMES.map(theme => [theme, SERIF_FACES])),
 });
 
 const attempt = (fn, fallback = null) => { try { return fn(); } catch (_) { return fallback; } };

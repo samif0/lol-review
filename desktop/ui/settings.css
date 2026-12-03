@@ -139,8 +139,9 @@ body.settings-page .set-danger-btn:hover:not(:disabled){background:var(--danger-
 body.settings-page button[disabled]:disabled{background:var(--surface)!important;color:var(--muted)!important;border-color:var(--border)!important;opacity:.5!important;cursor:not-allowed!important}
 body.settings-page .settings-text-button[disabled]:disabled{background:transparent!important}
 body.settings-page input:disabled,body.settings-page select:disabled{opacity:.5!important;cursor:not-allowed}
-/* Look and feel: four theme cards with live previews, then the mode segment. Native radios
-   give arrow-key movement; the card saves on change and never joins the unsaved state. */
+/* Look and feel: four theme cards with live previews, the color themes as compact cards in the
+   same radio group, then the mode segment. Native radios give arrow-key movement; the card saves
+   on change and never joins the unsaved state. */
 .settings-page .settings-appearance-field{display:block;min-width:0;margin:0;padding:0;border:0}
 .settings-page .settings-appearance-legend{float:left;width:100%;margin:0 0 10px;padding:0;font-size:13px;line-height:1.5;color:var(--text)}
 .settings-page .settings-appearance-legend+*{clear:both}
@@ -176,6 +177,18 @@ body.settings-page .settings-theme-option:has(>input:checked){border-color:var(-
 .settings-page .stp-dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--tone)}
 .settings-page .stp-note{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:400 11px/1.3 var(--stp-voice-face);color:var(--stp-voice)}
 .settings-page .stp-note::before{content:attr(data-sample)}
+/* Color themes: a shorter preview with the theme's accent, and its palette as a band underneath. */
+.settings-page .settings-theme-sub{margin:20px 0 10px;font-size:13px;line-height:1.5;color:var(--text)}
+.settings-page .settings-theme-grid.is-compact{grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:10px}
+.settings-page .is-compact .settings-theme-option{gap:8px;padding:6px 6px 9px;border-radius:var(--r-md)}
+.settings-page .is-compact .settings-theme-preview{grid-template-rows:minmax(0,1fr) 5px;height:68px;border-radius:var(--r-sm)}
+.settings-page .is-compact .stp-side{padding:7px 5px}
+.settings-page .is-compact .stp-main{gap:8px;padding:6px 9px}
+.settings-page .is-compact .stp-face::before{font-size:19px}
+.settings-page .stp-row{display:flex;align-items:center;gap:6px}
+.settings-page .stp-accent{flex:none;width:24px;height:9px;border-radius:5px;background:var(--accent)}
+.settings-page .stp-swatch{grid-column:1/-1;background:var(--swatch)}
+.settings-page .is-compact .settings-theme-name{font-size:13px;font-weight:500}
 .settings-page .settings-mode-seg{flex-wrap:wrap}
 @media(prefers-reduced-motion:no-preference){.settings-page .settings-theme-option{transition:border-color .15s ease,background-color .15s ease}}
 @media(max-width:1050px){

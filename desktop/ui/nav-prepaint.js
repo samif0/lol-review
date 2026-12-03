@@ -14,10 +14,14 @@
   if (!root) return;
   var KEY = 'revu.appearance', DEFAULT_THEME = 'warm', DEFAULT_MODE = 'dark';
   var THEMES = { warm: 1, neutral: 1, journal: 1, aura: 1 };
+  // The color themes (COLOR_THEMES in appearance.mjs): Warm's faces with their own colors.
+  var COLOR_THEMES = ['afterglow', 'seashell', 'shoreline', 'porcelain', 'lantern', 'brass', 'lakeside', 'lagoon', 'canopy', 'fern',
+    'marsh', 'olive', 'walnut', 'overcast', 'pewter', 'clay', 'coral', 'patina', 'mulberry', 'garnet'];
   var MODES = { system: 1, dark: 1, light: 1 };
   var DAYPARTS = { morning: 1, day: 1, evening: 1, night: 1 };
   var SERIF = ['instrument-sans', 'source-serif-4-roman'];
   var FONTS = { warm: SERIF, neutral: ['geist'], journal: SERIF, aura: SERIF };
+  for (var c = 0; c < COLOR_THEMES.length; c++) { THEMES[COLOR_THEMES[c]] = 1; FONTS[COLOR_THEMES[c]] = SERIF; }
   // The @font-face family of each preloaded file (appearance.css), for loads after parsing.
   var FAMILY = { 'instrument-sans': 'Instrument Sans', 'source-serif-4-roman': 'Source Serif 4', geist: 'Geist' };
   var preloaded = {}, chosen = null, current = null;

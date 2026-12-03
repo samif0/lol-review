@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { APPEARANCE_KEY, MODES, THEMES } from '../ui/appearance.mjs';
+import { APPEARANCE_KEY, COLOR_THEMES, MODES, THEMES } from '../ui/appearance.mjs';
 import {
   APPEARANCE_SETTINGS_COPY, MODE_CHOICES, STATUS_CLEAR_MS, THEME_CHOICES, initializeAppearanceSettings,
 } from '../ui/appearance-settings.mjs';
@@ -44,28 +44,42 @@ test('Look and feel is the first card under Appearance & startup, outside the sa
   assert.doesNotMatch(moduleSource, /[–—]/);
 });
 
-test('the theme is a radio group of four labelled cards, each with a preview in its own theme', () => {
+test('the theme is one radio group: four described cards, then a compact card per color theme', () => {
   assert.deepEqual(THEME_CHOICES.map(choice => choice.id), [...THEMES]);
   const fieldset = card.slice(card.indexOf('<fieldset'), card.indexOf('</fieldset>'));
   assert.match(fieldset, /^<fieldset class="settings-appearance-field" role="radiogroup" aria-labelledby="appearance-theme-label"><legend class="settings-appearance-legend" id="appearance-theme-label">Theme<\/legend>/);
   const labels = [...fieldset.matchAll(/<label class="settings-theme-option">([\s\S]*?)<\/label>/g)].map(match => match[1]);
-  assert.equal(labels.length, 4);
+  assert.equal(labels.length, THEME_CHOICES.length);
+  const colorsAt = fieldset.indexOf('<p class="settings-theme-sub">Color themes</p>');
+  assert.ok(colorsAt > 0 && fieldset.indexOf('<div class="settings-theme-grid is-compact">') > colorsAt, 'the color themes have their own grid');
   labels.forEach((label, index) => {
-    const { id, name, description } = THEME_CHOICES[index];
+    const { id, name, description, color } = THEME_CHOICES[index];
+    assert.equal(fieldset.indexOf(`value="${id}"`) > colorsAt, !!color, `${id} sits in its own group`);
+    assert.equal(!!color, COLOR_THEMES.includes(id), id);
     // A native radio per card: arrow keys move between them and a label click checks one.
     assert.match(label, new RegExp(`^<input class="settings-theme-input" type="radio" name="appearanceTheme" value="${id}" `
-      + `aria-labelledby="appearance-theme-${id}" aria-describedby="appearance-theme-${id}-desc"( checked)?>`));
+      + `aria-labelledby="appearance-theme-${id}"${color ? '' : ` aria-describedby="appearance-theme-${id}-desc"( checked)?`}>`));
     assert.match(label, new RegExp(`<span class="settings-theme-preview" data-theme="${id}" data-mode="dark" aria-hidden="true">`));
     assert.match(label, new RegExp(`<span class="settings-theme-name" id="appearance-theme-${id}">${name}</span>`));
-    assert.match(label, new RegExp(`<span class="settings-theme-desc" id="appearance-theme-${id}-desc">${description}</span>`));
-    // The preview draws with tokens: a sidebar, the display face, a note, and a win and loss dot.
-    for (const part of ['stp-side', 'stp-face', 'stp-note', 'stp-card', 'data-result="win"', 'data-result="loss"']) {
-      assert.ok(label.includes(part), `${id} preview has ${part}`);
-    }
+    // The preview draws with tokens: a sidebar and the display face, then a note with a win and
+    // loss dot, or for a color theme its accent and its palette.
+    const parts = color ? ['stp-side', 'stp-face', 'stp-accent', 'stp-swatch']
+      : ['stp-side', 'stp-face', 'stp-note', 'stp-card', 'data-result="win"', 'data-result="loss"'];
+    for (const part of parts) assert.ok(label.includes(part), `${id} preview has ${part}`);
+    if (color) assert.equal(description, undefined, `${id} is a preview and a name`);
+    else assert.match(label, new RegExp(`<span class="settings-theme-desc" id="appearance-theme-${id}-desc">${description}</span>`));
   });
   assert.equal((fieldset.match(/ checked/g) || []).length, 1, 'Warm is checked before the script runs');
-  assert.deepEqual(THEME_CHOICES.map(choice => choice.description), ['Warm neutrals with a serif for titles.',
+  assert.deepEqual(THEME_CHOICES.filter(choice => !choice.color).map(choice => choice.description), ['Warm neutrals with a serif for titles.',
     'Cool greys and one clean sans.', 'Warm, with your own notes set in a serif.', 'Warm, with a soft light that follows the time of day.']);
+  // Names are single capitalized words, so the preview link (?appearance=<id>-<mode>) and Settings search find them.
+  for (const { id, name } of THEME_CHOICES.filter(choice => choice.color)) {
+    assert.match(id, /^[a-z]+$/);
+    assert.equal(name.toLowerCase(), id);
+    assert.match(cardOpen, new RegExp(`data-search="[^"]*\\b${id}\\b`), id);
+  }
+  assert.match(css, /\.settings-page \.stp-swatch\{grid-column:1\/-1;background:var\(--swatch\)\}/);
+  assert.match(css, /\.settings-page \.stp-accent\{[^}]*background:var\(--accent\)\}/);
 });
 
 test('the mode is a segmented radio group: Match Windows, Dark and Light', () => {
@@ -198,8 +212,7 @@ test('opening Settings checks what the window shows and gives every preview the 
   assert.deepEqual(f.dom.theme(), ['journal']);
   assert.deepEqual(f.dom.mode(), ['system']);
   assert.deepEqual(f.previewModes(), ['light']);
-  assert.deepEqual(f.dom.previews.map(preview => preview.getAttribute('data-theme')), ['warm', 'neutral', 'journal', 'aura'],
-    'each preview keeps its own theme');
+  assert.deepEqual(f.dom.previews.map(preview => preview.getAttribute('data-theme')), [...THEMES], 'each preview keeps its own theme');
   assert.ok(f.dom.previews.every(preview => /^(morning|day|evening|night)$/.test(preview.getAttribute('data-daypart'))));
   assert.equal(f.dom.status.textContent, '');
 });
@@ -286,7 +299,7 @@ test('without the prepaint API the card still shows the choice in this document'
   assert.equal(root.getAttribute('data-mode-pref'), 'system');
   assert.equal(root.style.colorScheme, 'light');
   assert.deepEqual(JSON.parse(storage.data.get(APPEARANCE_KEY)), { v: 1, theme: 'warm', mode: 'system' });
-  assert.deepEqual(dom.previews.map(preview => preview.getAttribute('data-mode')), ['light', 'light', 'light', 'light']);
+  assert.deepEqual(dom.previews.map(preview => preview.getAttribute('data-mode')), THEMES.map(() => 'light'));
 });
 
 test('a page without the card is left alone, and dispose stops listening', () => {

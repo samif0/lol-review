@@ -1,4 +1,4 @@
-import { APPEARANCE_EVENT, MODES, THEMES, readAppliedAppearance, resolveMode, saveAppearance } from './appearance.mjs';
+import { APPEARANCE_EVENT, COLOR_THEMES, MODES, THEMES, readAppliedAppearance, resolveMode, saveAppearance } from './appearance.mjs';
 import { APP_NAME } from './brand.mjs';
 
 // Settings card "Look and feel": the theme and the mode. Like the Audio devices card,
@@ -13,6 +13,8 @@ export const THEME_CHOICES = Object.freeze([
   Object.freeze({ id: 'neutral', name: 'Neutral', description: 'Cool greys and one clean sans.' }),
   Object.freeze({ id: 'journal', name: 'Journal', description: 'Warm, with your own notes set in a serif.' }),
   Object.freeze({ id: 'aura', name: 'Aura', description: 'Warm, with a soft light that follows the time of day.' }),
+  // The color themes are compact cards: a preview, the palette as a band, and the name.
+  ...COLOR_THEMES.map(id => Object.freeze({ id, name: id[0].toUpperCase() + id.slice(1), color: true })),
 ]);
 export const MODE_CHOICES = Object.freeze([
   Object.freeze({ id: 'system', name: 'Match Windows' }),

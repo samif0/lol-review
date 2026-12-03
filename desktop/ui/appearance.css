@@ -1,5 +1,5 @@
 /* Revu appearance: bundled fonts, the legacy bridge, and the color, type and shape
-   tokens for four themes in two modes. Linked LAST on every page. nav-prepaint.js sets
+   tokens for four themes and twenty color themes in two modes. Linked LAST on every page. nav-prepaint.js sets
    data-theme, data-mode (resolved dark or light), data-mode-pref, data-page and
    data-daypart on <html> before this parses. Token blocks use element-agnostic
    [data-theme] selectors, so any element (the Settings previews) can carry a theme.
@@ -18,7 +18,8 @@
    Small text  --mk-clip-text --calm-text --ev-code-mix (how much event color a timeline code
              keeps). The bridge sets the mark colors and 72%; light blocks darken the two
              colors to 4.5:1 on their surfaces and lower the mix to 50%.
-   Journal adds --f-voice --voice --spine. Aura adds the light field, lit and composer tokens. */
+   Journal adds --f-voice --voice --spine. Aura adds the light field, lit and composer tokens.
+   A color theme adds --swatch and overrides only its surfaces, ink and accent over Warm. */
 
 /* Fonts (SIL Open Font License 1.1, license texts in ./fonts/OFL-*.txt). Sources from the
    google/fonts repository: ofl/sourceserif4/SourceSerif4[opsz,wght].ttf and
@@ -61,32 +62,35 @@
   --composer-bg:var(--raised);--composer-sky:transparent;--composer-border:var(--raised-border);--composer-shadow:var(--raised-shadow);
 }
 
-/* Warm (the default), dark. Journal is Warm plus the voice tokens below. */
-:root:not([data-theme]),[data-theme="warm"],[data-theme="journal"]{
-  --bg:#21201e;--side:#1a1918;--raised:#2a2926;--hover:rgba(255,248,235,.045);--selected:rgba(255,248,235,.075);--well:#0e0e0d;
-  --line:rgba(255,248,235,.08);--line-strong:rgba(255,248,235,.17);--field:#2a2926;--field-line:rgba(255,248,235,.36);
+/* Warm (the default), dark. It is also the base of every theme: [data-theme] matches them all, and
+   each later block overrides it at equal specificity (Neutral and Aura redefine everything, the
+   color themes only their own colors). --ink-rgb tints the hairlines, hovers and shadows.
+   Journal is Warm plus the voice tokens below. */
+:root:not([data-theme]),[data-theme]{
+  --bg:#21201e;--side:#1a1918;--raised:#2a2926;--hover:rgba(var(--ink-rgb),.045);--selected:rgba(var(--ink-rgb),.075);--well:#0e0e0d;
+  --line:rgba(var(--ink-rgb),.08);--line-strong:rgba(var(--ink-rgb),.17);--field:#2a2926;--field-line:rgba(var(--ink-rgb),.36);
   --t1:#f3f0ea;--t2:#d0ccc3;--t3:#a29d93;
-  --accent:#f3f0ea;--accent-ink:#1d1c1a;--accent-soft:rgba(255,248,235,.08);--focus:#e2b866;--accent-mark:#f3f0ea;
+  --accent:#f3f0ea;--accent-ink:#1d1c1a;--accent-soft:rgba(var(--ink-rgb),.08);--focus:#e2b866;--accent-mark:#f3f0ea;
   --win:#7ea6f2;--loss:#ec8189;--pending:#e2b866;--pending-soft:rgba(226,184,102,.13);--ok:#86c6a3;--danger:#ef8d92;--gold:#e2b866;--calm:#9cbcd9;
   --ev-kill:#f3f0ea;--ev-assist:#7ea6f2;--ev-death:#ec8189;--ev-dragon:#e8924a;--ev-void:#b9a0f2;--ev-structure:#a29d93;--ev-fight:#ec8189;
-  --ev-recall:#6e6a62;--mk-clip:#e2b866;--mk-note:#d0ccc3;--playhead:#ffffff;--track:rgba(255,248,235,.14);
+  --ev-recall:#6e6a62;--mk-clip:#e2b866;--mk-note:#d0ccc3;--playhead:#ffffff;--track:rgba(var(--ink-rgb),.14);
   --f-display:'Source Serif 4',Georgia,serif;--f-body:'Instrument Sans','Segoe UI',system-ui,sans-serif;--f-data:'Geist Mono',Consolas,monospace;
   --display-weight:400;--display-track:-0.01em;--greet-size:40px;--title-size:28px;
   --r-lg:18px;--r-md:10px;--r-sm:7px;--btn-radius:10px;
-  --raised-shadow:0 1px 0 rgba(255,248,235,.04) inset,0 10px 30px -18px rgba(0,0,0,.6);--raised-border:1px solid rgba(255,248,235,.09);
-  --primary-rgb:243,240,234;--neutral-rgb:236,129,137;--bg-rgb:33,32,30;
+  --raised-shadow:0 1px 0 rgba(var(--ink-rgb),.04) inset,0 10px 30px -18px rgba(0,0,0,.6);--raised-border:1px solid rgba(var(--ink-rgb),.09);
+  --ink-rgb:255,248,235;--primary-rgb:243,240,234;--neutral-rgb:236,129,137;--bg-rgb:33,32,30;
 }
-[data-theme="warm"][data-mode="light"],[data-theme="journal"][data-mode="light"]{
-  --bg:#f8f7f3;--side:#f0eee8;--raised:#ffffff;--hover:rgba(40,30,10,.04);--selected:rgba(40,30,10,.065);--well:#111110;
-  --line:rgba(40,30,10,.09);--line-strong:rgba(40,30,10,.2);--field:#ffffff;--field-line:rgba(40,30,10,.48);
+[data-theme][data-mode="light"]{
+  --bg:#f8f7f3;--side:#f0eee8;--raised:#ffffff;--hover:rgba(var(--ink-rgb),.04);--selected:rgba(var(--ink-rgb),.065);--well:#111110;
+  --line:rgba(var(--ink-rgb),.09);--line-strong:rgba(var(--ink-rgb),.2);--field:#ffffff;--field-line:rgba(var(--ink-rgb),.48);
   --t1:#1c1b19;--t2:#47443d;--t3:#69645a;
-  --accent:#1c1b19;--accent-ink:#f8f7f3;--accent-soft:rgba(40,30,10,.06);--focus:#9a6a12;--accent-mark:#1c1b19;
+  --accent:#1c1b19;--accent-ink:#f8f7f3;--accent-soft:rgba(var(--ink-rgb),.06);--focus:#9a6a12;--accent-mark:#1c1b19;
   --win:#2f62c4;--loss:#bd3c48;--pending:#835709;--pending-soft:rgba(196,140,40,.15);--ok:#24704b;--danger:#b8363f;--gold:#875b0b;--calm:#5f88b3;
   --ev-kill:#1c1b19;--ev-assist:#2f62c4;--ev-death:#bd3c48;--ev-dragon:#c0651a;--ev-void:#7550c4;--ev-structure:#8a857b;--ev-fight:#bd3c48;
-  --ev-recall:#8a8478;--mk-clip:#b07a14;--mk-note:#716c62;--playhead:#1c1b19;--track:rgba(40,30,10,.15);
+  --ev-recall:#8a8478;--mk-clip:#b07a14;--mk-note:#716c62;--playhead:#1c1b19;--track:rgba(var(--ink-rgb),.15);
   --mk-clip-text:#7a540b;--calm-text:#3f6a96;--ev-code-mix:50%;
-  --raised-shadow:0 1px 2px rgba(40,30,10,.05),0 12px 32px -20px rgba(40,30,10,.3);--raised-border:1px solid rgba(40,30,10,.1);
-  --primary-rgb:28,27,25;--neutral-rgb:189,60,72;--bg-rgb:248,247,243;
+  --raised-shadow:0 1px 2px rgba(var(--ink-rgb),.05),0 12px 32px -20px rgba(var(--ink-rgb),.3);--raised-border:1px solid rgba(var(--ink-rgb),.1);
+  --ink-rgb:40,30,10;--primary-rgb:28,27,25;--neutral-rgb:189,60,72;--bg-rgb:248,247,243;
 }
 
 /* Journal: your own words are set in the serif "voice". */
@@ -190,6 +194,52 @@
   --primary-rgb:26,26,26;--bg-rgb:239,239,238;
 }
 
+/* Color themes. Each is Warm with its own surfaces, ink and one accent, drawn from a five-color
+   palette: dark takes a deep neutral biased toward the palette's dark end and an accent from its
+   light end; light takes a faint tint of the light end and deepens the accent to carry white text.
+   Everything else (type, shape, meaning and event colors) is inherited from Warm. --swatch is the
+   palette itself, shown in Settings. Text and accents reach 4.5:1 on their surfaces. */
+[data-theme="afterglow"]{--bg:#1c1b30;--side:#161428;--raised:#26253c;--field:#26253c;--t1:#efeff7;--t2:#ceced8;--t3:#9e9eac;--accent:#f4c99e;--accent-ink:#151423;--accent-soft:rgba(244,201,158,.13);--focus:#ecc297;--accent-mark:#efeff7;--ev-kill:#efeff7;--ink-rgb:244,244,255;--primary-rgb:244,201,158;--bg-rgb:28,27,48;--swatch:linear-gradient(90deg,#23284e,#403c6e,#826897,#dca29e,#f4c99e)}
+[data-theme="afterglow"][data-mode="light"]{--bg:#fdf5ee;--side:#f7ede4;--t1:#181b2a;--t2:#404455;--t3:#5e6275;--accent:#403c6e;--accent-ink:#fdf5ee;--accent-soft:rgba(64,60,110,.09);--focus:#646297;--accent-mark:#181b2a;--ev-kill:#181b2a;--playhead:#181b2a;--ink-rgb:33,37,58;--primary-rgb:64,60,110;--bg-rgb:253,245,238}
+[data-theme="seashell"]{--bg:#181e29;--side:#121721;--raised:#222835;--field:#222835;--t1:#edf0f7;--t2:#cbd0d9;--t3:#99a0ad;--accent:#d9ab9e;--accent-ink:#101621;--accent-soft:rgba(217,171,158,.13);--focus:#d9ab9e;--accent-mark:#edf0f7;--ev-kill:#edf0f7;--ink-rgb:240,245,255;--primary-rgb:217,171,158;--bg-rgb:24,30,41;--swatch:linear-gradient(90deg,#0f1a30,#253952,#61687b,#b18886,#d9ab9e)}
+[data-theme="seashell"][data-mode="light"]{--bg:#fff4f1;--side:#f9ebe7;--t1:#161c27;--t2:#3f4552;--t3:#5c6371;--accent:#253952;--accent-ink:#fff4f1;--accent-soft:rgba(37,57,82,.09);--focus:#556b86;--accent-mark:#161c27;--ev-kill:#161c27;--playhead:#161c27;--ink-rgb:30,38,54;--primary-rgb:37,57,82;--bg-rgb:255,244,241}
+[data-theme="shoreline"]{--bg:#1e1d27;--side:#17161f;--raised:#282732;--field:#282732;--t1:#f0eff7;--t2:#cfced8;--t3:#9f9eac;--accent:#c2ad9a;--accent-ink:#16151f;--accent-soft:rgba(194,173,154,.13);--focus:#c7aa90;--accent-mark:#f0eff7;--ev-kill:#f0eff7;--ink-rgb:244,244,255;--primary-rgb:194,173,154;--bg-rgb:30,29,39;--swatch:linear-gradient(90deg,#28334f,#656379,#c1ac99,#bea6a4,#8f939e)}
+[data-theme="shoreline"][data-mode="light"]{--bg:#fcf5ef;--side:#f6ede6;--t1:#161b28;--t2:#3f4553;--t3:#5c6373;--accent:#2c3753;--accent-ink:#fcf5ef;--accent-soft:rgba(44,55,83,.09);--focus:#5b6888;--accent-mark:#161b28;--ev-kill:#161b28;--playhead:#161b28;--ink-rgb:30,38,57;--primary-rgb:44,55,83;--bg-rgb:252,245,239}
+[data-theme="porcelain"]{--bg:#182137;--side:#121a2e;--raised:#212b44;--field:#212b44;--t1:#edf0f7;--t2:#cbcfd9;--t3:#9aa0ad;--accent:#ecc8b8;--accent-ink:#101624;--accent-soft:rgba(236,200,184,.13);--focus:#e7c1b0;--accent-mark:#edf0f7;--ev-kill:#edf0f7;--ink-rgb:241,245,255;--primary-rgb:236,200,184;--bg-rgb:24,33,55;--swatch:linear-gradient(90deg,#f4eae1,#ecc8b8,#c0b6be,#7a89a8,#3e4f7a)}
+[data-theme="porcelain"][data-mode="light"]{--bg:#faf6f3;--side:#f2eeea;--t1:#151b2a;--t2:#3e4556;--t3:#5b6375;--accent:#3e4f7a;--accent-ink:#faf6f3;--accent-soft:rgba(62,79,122,.09);--focus:#556894;--accent-mark:#151b2a;--ev-kill:#151b2a;--playhead:#151b2a;--ink-rgb:30,38,58;--primary-rgb:62,79,122;--bg-rgb:250,246,243}
+[data-theme="lantern"]{--bg:#0f172c;--side:#091123;--raised:#182238;--field:#182238;--t1:#edf0f7;--t2:#cbcfd9;--t3:#9aa0ad;--accent:#f59568;--accent-ink:#101624;--accent-soft:rgba(245,149,104,.13);--focus:#ee8f62;--accent-mark:#edf0f7;--ev-kill:#edf0f7;--ink-rgb:241,245,255;--primary-rgb:245,149,104;--bg-rgb:15,23,44;--swatch:linear-gradient(90deg,#0b1634,#1e3c6e,#8294a8,#ebae7f,#e76c28)}
+[data-theme="lantern"][data-mode="light"]{--bg:#fef5ee;--side:#f8ece4;--t1:#151b2a;--t2:#3d4556;--t3:#5b6375;--accent:#9d4615;--accent-ink:#fef5ee;--accent-soft:rgba(157,70,21,.09);--focus:#a7480f;--accent-mark:#151b2a;--ev-kill:#151b2a;--playhead:#151b2a;--ink-rgb:29,38,58;--primary-rgb:157,70,21;--bg-rgb:254,245,238}
+[data-theme="brass"]{--bg:#151f2c;--side:#0e1824;--raised:#1e2938;--field:#1e2938;--t1:#ecf1f7;--t2:#cad0d9;--t3:#98a1ad;--accent:#d3a876;--accent-ink:#0d1623;--accent-soft:rgba(211,168,118,.13);--focus:#cda371;--accent-mark:#ecf1f7;--ev-kill:#ecf1f7;--ink-rgb:239,246,255;--primary-rgb:211,168,118;--bg-rgb:21,31,44;--swatch:linear-gradient(90deg,#1a2b49,#486285,#b2b4af,#cda371,#a8733f)}
+[data-theme="brass"][data-mode="light"]{--bg:#fdf6ee;--side:#f6ede3;--t1:#141c2a;--t2:#3c4555;--t3:#5a6475;--accent:#895620;--accent-ink:#fdf6ee;--accent-soft:rgba(137,86,32,.09);--focus:#8f5c27;--accent-mark:#141c2a;--ev-kill:#141c2a;--playhead:#141c2a;--ink-rgb:27,38,58;--primary-rgb:137,86,32;--bg-rgb:253,246,238}
+[data-theme="lakeside"]{--bg:#121e30;--side:#0c1727;--raised:#1c293c;--field:#1c293c;--t1:#ecf0f7;--t2:#cad0d9;--t3:#98a1ad;--accent:#9ebc88;--accent-ink:#0d1624;--accent-soft:rgba(158,188,136,.13);--focus:#9dbb87;--accent-mark:#ecf0f7;--ev-kill:#ecf0f7;--ink-rgb:239,246,255;--primary-rgb:158,188,136;--bg-rgb:18,30,48;--swatch:linear-gradient(90deg,#0e1a32,#2b4872,#7ca0c4,#9dbb87,#6f9558)}
+[data-theme="lakeside"][data-mode="light"]{--bg:#f1f8ff;--side:#e7f0fa;--t1:#161c28;--t2:#3e4553;--t3:#5c6472;--accent:#4b6f34;--accent-ink:#f1f8ff;--accent-soft:rgba(75,111,52,.09);--focus:#517539;--accent-mark:#161c28;--ev-kill:#161c28;--playhead:#161c28;--ink-rgb:29,38,56;--primary-rgb:75,111,52;--bg-rgb:241,248,255}
+[data-theme="lagoon"]{--bg:#112126;--side:#0b191f;--raised:#1a2b32;--field:#1a2b32;--t1:#e9f2f5;--t2:#c6d2d6;--t3:#93a3a9;--accent:#91bbb7;--accent-ink:#09181e;--accent-soft:rgba(145,187,183,.13);--focus:#87b5b1;--accent-mark:#e9f2f5;--ev-kill:#e9f2f5;--ink-rgb:232,248,255;--primary-rgb:145,187,183;--bg-rgb:17,33,38;--swatch:linear-gradient(90deg,#c9d5c7,#87b1ad,#3d767d,#173d4a,#091a24)}
+[data-theme="lagoon"][data-mode="light"]{--bg:#f4f8f4;--side:#ecf0eb;--t1:#0f1e24;--t2:#37484f;--t3:#55676d;--accent:#346d74;--accent-ink:#f4f8f4;--accent-soft:rgba(52,109,116,.09);--focus:#3a737a;--accent-mark:#0f1e24;--ev-kill:#0f1e24;--playhead:#0f1e24;--ink-rgb:18,42,51;--primary-rgb:52,109,116;--bg-rgb:244,248,244}
+[data-theme="canopy"]{--bg:#16211b;--side:#101a14;--raised:#202c24;--field:#202c24;--t1:#ebf2ee;--t2:#c8d2cc;--t3:#96a49b;--accent:#8fb4e2;--accent-ink:#0e1913;--accent-soft:rgba(143,180,226,.13);--focus:#89aedb;--accent-mark:#ebf2ee;--ev-kill:#ebf2ee;--ink-rgb:235,250,240;--primary-rgb:143,180,226;--bg-rgb:22,33,27;--swatch:linear-gradient(90deg,#89aedb,#9ac79e,#487f48,#0f271a,#060807)}
+[data-theme="canopy"][data-mode="light"]{--bg:#f1f7ff;--side:#e7f0fa;--t1:#141f18;--t2:#3d4841;--t3:#5a675f;--accent:#3b723c;--accent-ink:#f1f7ff;--accent-soft:rgba(59,114,60,.09);--focus:#417841;--accent-mark:#141f18;--ev-kill:#141f18;--playhead:#141f18;--ink-rgb:27,43,33;--primary-rgb:59,114,60;--bg-rgb:241,247,255}
+[data-theme="fern"]{--bg:#19201a;--side:#121914;--raised:#232b24;--field:#232b24;--t1:#ecf2ed;--t2:#c9d2cb;--t3:#98a499;--accent:#a7b79c;--accent-ink:#111812;--accent-soft:rgba(167,183,156,.13);--focus:#a5b898;--accent-mark:#ecf2ed;--ev-kill:#ecf2ed;--ink-rgb:236,249,238;--primary-rgb:167,183,156;--bg-rgb:25,32,26;--swatch:linear-gradient(90deg,#dfe3d4,#a7b79c,#5e765e,#223225,#080d09)}
+[data-theme="fern"][data-mode="light"]{--bg:#f6f7f3;--side:#eef0ea;--t1:#171e18;--t2:#3f4841;--t3:#5d665f;--accent:#536b53;--accent-ink:#f6f7f3;--accent-soft:rgba(83,107,83,.09);--focus:#577157;--accent-mark:#171e18;--ev-kill:#171e18;--playhead:#171e18;--ink-rgb:31,42,33;--primary-rgb:83,107,83;--bg-rgb:246,247,243}
+[data-theme="marsh"]{--bg:#14211f;--side:#0e1a18;--raised:#1d2c29;--field:#1d2c29;--t1:#e9f2f0;--t2:#c6d2d0;--t3:#93a4a1;--accent:#e1d5a1;--accent-ink:#0c1917;--accent-soft:rgba(225,213,161,.13);--focus:#d7cb98;--accent-mark:#e9f2f0;--ev-kill:#e9f2f0;--ink-rgb:231,250,246;--primary-rgb:225,213,161;--bg-rgb:20,33,31;--swatch:linear-gradient(90deg,#08130f,#15342f,#52664d,#a5a46e,#e3d7a3)}
+[data-theme="marsh"][data-mode="light"]{--bg:#f9f7ed;--side:#f2efe3;--t1:#121f1c;--t2:#3a4946;--t3:#586764;--accent:#203e39;--accent-ink:#f9f7ed;--accent-soft:rgba(32,62,57,.09);--focus:#47736b;--accent-mark:#121f1c;--ev-kill:#121f1c;--playhead:#121f1c;--ink-rgb:23,43,39;--primary-rgb:32,62,57;--bg-rgb:249,247,237}
+[data-theme="olive"]{--bg:#1a210f;--side:#141a09;--raised:#242c18;--field:#242c18;--t1:#eef1ea;--t2:#cdd1c7;--t3:#9da295;--accent:#cec76f;--accent-ink:#131809;--accent-soft:rgba(206,199,111,.13);--focus:#cec76f;--accent-mark:#eef1ea;--ev-kill:#eef1ea;--ink-rgb:242,248,233;--primary-rgb:206,199,111;--bg-rgb:26,33,15;--swatch:linear-gradient(90deg,#f3efd2,#e8dea1,#cec76f,#99a455,#5c6e3c)}
+[data-theme="olive"][data-mode="light"]{--bg:#f8f7ee;--side:#f1efe4;--t1:#181e0e;--t2:#414836;--t3:#5f6654;--accent:#596b39;--accent-ink:#f8f7ee;--accent-soft:rgba(89,107,57,.09);--focus:#5f713f;--accent-mark:#181e0e;--ev-kill:#181e0e;--playhead:#181e0e;--ink-rgb:34,42,20;--primary-rgb:89,107,57;--bg-rgb:248,247,238}
+[data-theme="walnut"]{--bg:#231d19;--side:#1b1612;--raised:#2d2722;--field:#2d2722;--t1:#f5efea;--t2:#d7cdc6;--t3:#aa9d94;--accent:#cec6b9;--accent-ink:#1a1511;--accent-soft:rgba(206,198,185,.13);--focus:#d8c4a3;--accent-mark:#f5efea;--ev-kill:#f5efea;--ink-rgb:255,243,233;--primary-rgb:206,198,185;--bg-rgb:35,29,25;--swatch:linear-gradient(90deg,#1e1a17,#3a312a,#685c50,#a09486,#cec6b9)}
+[data-theme="walnut"][data-mode="light"]{--bg:#f9f6f2;--side:#f1eee9;--t1:#201a16;--t2:#4a443f;--t3:#69625d;--accent:#6a5b4d;--accent-ink:#f9f6f2;--accent-soft:rgba(106,91,77,.09);--focus:#7d644a;--accent-mark:#201a16;--ev-kill:#201a16;--playhead:#201a16;--ink-rgb:45,37,30;--primary-rgb:106,91,77;--bg-rgb:249,246,242}
+[data-theme="overcast"]{--bg:#1b1e25;--side:#14171d;--raised:#252830;--field:#252830;--t1:#edf0f7;--t2:#cbcfd9;--t3:#9aa0ad;--accent:#dcd3c2;--accent-ink:#13161c;--accent-soft:rgba(220,211,194,.13);--focus:#dac8a6;--accent-mark:#edf0f7;--ev-kill:#edf0f7;--ink-rgb:241,245,255;--primary-rgb:220,211,194;--bg-rgb:27,30,37;--swatch:linear-gradient(90deg,#3a404e,#a19e99,#e1d8c7,#747883,#222836)}
+[data-theme="overcast"][data-mode="light"]{--bg:#f9f6f1;--side:#f2eee8;--t1:#191c22;--t2:#42454d;--t3:#60636b;--accent:#394050;--accent-ink:#f9f6f1;--accent-soft:rgba(57,64,80,.09);--focus:#5c6886;--accent-mark:#191c22;--ev-kill:#191c22;--playhead:#191c22;--ink-rgb:34,38,48;--primary-rgb:57,64,80;--bg-rgb:249,246,241}
+[data-theme="pewter"]{--bg:#1b1e24;--side:#15171d;--raised:#25282f;--field:#25282f;--t1:#edf0f7;--t2:#cbcfd9;--t3:#9aa0ad;--accent:#c6cdd5;--accent-ink:#13161c;--accent-soft:rgba(198,205,213,.13);--focus:#b3cdeb;--accent-mark:#edf0f7;--ev-kill:#edf0f7;--ink-rgb:241,245,255;--primary-rgb:198,205,213;--bg-rgb:27,30,36;--swatch:linear-gradient(90deg,#d6d9de,#c6cdd5,#9ba2ac,#595f6b,#252932)}
+[data-theme="pewter"][data-mode="light"]{--bg:#f4f7fb;--side:#eceff4;--t1:#191c22;--t2:#42454c;--t3:#60636a;--accent:#565f70;--accent-ink:#f4f7fb;--accent-soft:rgba(86,95,112,.09);--focus:#5a6986;--accent-mark:#191c22;--ev-kill:#191c22;--playhead:#191c22;--ink-rgb:35,38,47;--primary-rgb:86,95,112;--bg-rgb:244,247,251}
+[data-theme="clay"]{--bg:#241c19;--side:#1d1512;--raised:#2f2622;--field:#2f2622;--t1:#f6eeeb;--t2:#d8cdc8;--t3:#ab9c96;--accent:#e69f6d;--accent-ink:#1c1411;--accent-soft:rgba(230,159,109,.13);--focus:#df9867;--accent-mark:#f6eeeb;--ev-kill:#f6eeeb;--ink-rgb:255,242,237;--primary-rgb:230,159,109;--bg-rgb:36,28,25;--swatch:linear-gradient(90deg,#24150e,#5d2e1c,#a45630,#d38d5c,#eac18d)}
+[data-theme="clay"][data-mode="light"]{--bg:#fcf6ed;--side:#f6ede3;--t1:#221a16;--t2:#4c433f;--t3:#6a615d;--accent:#974a24;--accent-ink:#fcf6ed;--accent-soft:rgba(151,74,36,.09);--focus:#9e502a;--accent-mark:#221a16;--ev-kill:#221a16;--playhead:#221a16;--ink-rgb:47,36,30;--primary-rgb:151,74,36;--bg-rgb:252,246,237}
+[data-theme="coral"]{--bg:#191f23;--side:#13181c;--raised:#23292e;--field:#23292e;--t1:#eaf1f6;--t2:#c8d1d8;--t3:#95a2ac;--accent:#f5946b;--accent-ink:#11171b;--accent-soft:rgba(245,148,107,.13);--focus:#ee8e65;--accent-mark:#eaf1f6;--ev-kill:#eaf1f6;--ink-rgb:236,247,255;--primary-rgb:245,148,107;--bg-rgb:25,31,35;--swatch:linear-gradient(90deg,#c3ccd3,#d3bfb8,#e0a690,#e28157,#d55530)}
+[data-theme="coral"][data-mode="light"]{--bg:#fcf5f3;--side:#f5edea;--t1:#171d21;--t2:#40464b;--t3:#5d646a;--accent:#9e451a;--accent-ink:#fcf5f3;--accent-soft:rgba(158,69,26,.09);--focus:#a54a1e;--accent-mark:#171d21;--ev-kill:#171d21;--playhead:#171d21;--ink-rgb:31,40,46;--primary-rgb:158,69,26;--bg-rgb:252,245,243}
+[data-theme="patina"]{--bg:#281a1c;--side:#201316;--raised:#332427;--field:#332427;--t1:#f7edef;--t2:#d8ccce;--t3:#ac9b9e;--accent:#8cbbc3;--accent-ink:#1f1214;--accent-soft:rgba(140,187,195,.13);--focus:#8cbbc3;--accent-mark:#f7edef;--ev-kill:#f7edef;--ink-rgb:255,241,244;--primary-rgb:140,187,195;--bg-rgb:40,26,28;--swatch:linear-gradient(90deg,#290e15,#8f302a,#bc866c,#8cbbc3,#d9d3dd)}
+[data-theme="patina"][data-mode="light"]{--bg:#f8f6fa;--side:#f0edf2;--t1:#25171a;--t2:#504043;--t3:#6f5e61;--accent:#3e6b73;--accent-ink:#f8f6fa;--accent-soft:rgba(62,107,115,.09);--focus:#447179;--accent-mark:#25171a;--ev-kill:#25171a;--playhead:#25171a;--ink-rgb:52,32,36;--primary-rgb:62,107,115;--bg-rgb:248,246,250}
+[data-theme="mulberry"]{--bg:#251a21;--side:#1d141a;--raised:#30242c;--field:#30242c;--t1:#f5eef2;--t2:#d6ccd2;--t3:#a99ba4;--accent:#dfd1cc;--accent-ink:#1c1219;--accent-soft:rgba(223,209,204,.13);--focus:#e0948a;--accent-mark:#f5eef2;--ev-kill:#f5eef2;--ink-rgb:255,240,250;--primary-rgb:223,209,204;--bg-rgb:37,26,33;--swatch:linear-gradient(90deg,#10121e,#2d1827,#7c2d32,#c57b72,#e2d3ce)}
+[data-theme="mulberry"][data-mode="light"]{--bg:#fbf5f4;--side:#f4edeb;--t1:#22181f;--t2:#4d4149;--t3:#6c5f67;--accent:#462f3f;--accent-ink:#fbf5f4;--accent-soft:rgba(70,47,63,.09);--focus:#7c5e73;--accent-mark:#22181f;--ev-kill:#22181f;--playhead:#22181f;--ink-rgb:48,33,43;--primary-rgb:70,47,63;--bg-rgb:251,245,244}
+[data-theme="garnet"]{--bg:#251b1a;--side:#1e1513;--raised:#302524;--field:#302524;--t1:#f7eeec;--t2:#d8ccca;--t3:#ac9c99;--accent:#eeb0bd;--accent-ink:#1d1312;--accent-soft:rgba(238,176,189,.13);--focus:#eeb0bd;--accent-mark:#f7eeec;--ev-kill:#f7eeec;--ink-rgb:255,242,240;--primary-rgb:238,176,189;--bg-rgb:37,27,26;--swatch:linear-gradient(90deg,#0b0b0b,#7a2721,#d7585f,#eeb0bd,#c2c7cd)}
+[data-theme="garnet"][data-mode="light"]{--bg:#fff4f6;--side:#f9ebed;--t1:#281614;--t2:#543f3c;--t3:#745d5a;--accent:#7a2721;--accent-ink:#fff4f6;--accent-soft:rgba(122,39,33,.09);--focus:#a14b42;--accent-mark:#281614;--ev-kill:#281614;--playhead:#281614;--ink-rgb:56,31,27;--primary-rgb:122,39,33;--bg-rgb:255,244,246}
+
 /* Color scheme follows the resolved mode (nav-prepaint.js also sets it inline). */
 :root{color-scheme:dark;font-synthesis-weight:none}
 :root[data-mode="light"]{color-scheme:light}
@@ -223,7 +273,10 @@
 [data-result="remake"]{--tone:var(--t3)}
 
 /* Theme gating. Surfaces for one theme stay in the DOM and are hidden by attribute,
-   never by [hidden]. data-theme-only and data-theme-hide take space-separated theme ids. */
+   never by [hidden]. data-theme-only and data-theme-hide take space-separated theme ids.
+   A color theme has no surfaces of its own and is gated as Warm (the first two selectors). */
+:root:not([data-theme="warm"],[data-theme="neutral"],[data-theme="journal"],[data-theme="aura"]) [data-theme-only]:not([data-theme-only~="warm"]),
+:root:not([data-theme="warm"],[data-theme="neutral"],[data-theme="journal"],[data-theme="aura"]) [data-theme-hide~="warm"],
 :root:not([data-theme]) [data-theme-only]:not([data-theme-only~="warm"]),
 :root[data-theme="warm"] [data-theme-only]:not([data-theme-only~="warm"]),
 :root[data-theme="neutral"] [data-theme-only]:not([data-theme-only~="neutral"]),
