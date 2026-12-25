@@ -689,6 +689,14 @@ async function wireLiveAutoShow() {
           }
         } catch (_) { /* best-effort; the share sheet also polls its status */ }
         break;
+      case 'aiClipsProgress':
+        // AI clip finding moved on; the VOD player re-reads its status when it shows that game.
+        try {
+          if (frameHas('vodplayer.html') && frame?.contentWindow) {
+            frame.contentWindow.dispatchEvent(new CustomEvent('revu:ai-clips-progress', { detail: p }));
+          }
+        } catch (_) { /* best-effort; the page also polls while a search runs */ }
+        break;
       case 'autoClipProgress':
         // An auto-clip batch runs in the sidecar past any request deadline; the VOD player
         // shows its progress and re-reads its clips when it finishes (it matches gameId).

@@ -38,7 +38,7 @@
     <article class="legal">
       <p class="eyebrow">Legal</p>
       <h1 class="legal-h1">Privacy policy</h1>
-      <p class="legal-meta">Last updated: 2026-10-14</p>
+      <p class="legal-meta">Last updated: 2026-12-25</p>
 
       <p>
         Revu is a Windows desktop app. Your review data, game history,
@@ -48,8 +48,9 @@
         codes (deleted within about two hours), the clips and full
         games you choose to share with their transcripts, game details
         and markers (deleted after 3 days), daily transcription usage
-        counts (kept for 7 days), and daily upload and share counts
-        (also kept for 7 days). This page
+        counts (kept for 7 days), daily upload and share counts
+        (also kept for 7 days), and, for accounts with AI clips, daily
+        usage counts (kept for 7 days). This page
         explains exactly what Revu reads, what it stores, and what (if
         anything) leaves your computer.
       </p>
@@ -95,7 +96,9 @@
           IDs flow through. Clips and full games you share and
           narration you record while signed in are uploaded here; see
           <a href="#shared-clips">Shared clips and narration</a> and
-          <a href="#shared-games">Shared full games</a>. The
+          <a href="#shared-games">Shared full games</a>. Accounts with
+          AI clips also send still pictures from their recordings; see
+          <a href="#ai-clips">AI clips</a>. The
           rest of your local game data does not leave your machine. The
           Worker logs request metadata (timestamps, status codes) for
           rate limiting and abuse prevention; it does not log request
@@ -274,6 +277,40 @@
         Turnstile to block bots. Turnstile may set its own cookies and
         collect browser signals under Cloudflare's privacy policy.
       </p>
+
+      <h2 id="ai-clips">AI clips</h2>
+      <ul>
+        <li>
+          Some accounts can have an AI find the moments in a recording
+          that match a learning objective. Revu's server keeps the list
+          of accounts that can. For every other account, nothing in
+          this section happens.
+        </li>
+        <li>
+          A search starts when you press Find clips, or by itself after
+          a game's recording is saved. You can turn the automatic
+          search off in Settings.
+        </li>
+        <li>
+          A search sends still pictures from the recording, without
+          sound, through Revu's server to
+          <a href="https://www.anthropic.com/legal/privacy">Anthropic</a>,
+          whose AI looks at them. The area where in-game chat appears is
+          blacked out on your computer first. Player names on the
+          scoreboard or above champions can still be visible.
+        </li>
+        <li>
+          Your objective's title and description, your champion, role,
+          the game length and the times of your kills, deaths and
+          assists are sent with the pictures. Your notes and your
+          account details are not.
+        </li>
+        <li>
+          Revu's server passes the pictures on without storing or
+          logging them. It keeps only how many requests each account
+          makes each day (kept for 7 days).
+        </li>
+      </ul>
 
       <h2>Your rights</h2>
       <p>

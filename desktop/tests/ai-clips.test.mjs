@@ -1,0 +1,138 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { aiClipClock, aiClipProblem, createAiClips } from '../ui/ai-clips.mjs';
+
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
+const clip = (id, atS, state = 'new') => ({ id, atS, startS: atS - 15, endS: atS + 10, objective: 'Trade when they miss', state });
+const status = (over = {}) => ({ allowed: true, on: true, state: 'done', reason: '', waiting: false, progress: 0, clips: [], ...over });
+
+function setup(reply, { canRecord = true, answers = {} } = {}) {
+  const parts = new Map(), calls = [], played = [], kept = [], recorded = [], timers = { live: 0,
+    setInterval() { timers.live++; return 1; }, clearInterval() { timers.live--; } };
+  const part = () => {
+    const listeners = {}, classes = new Set();
+    return { hidden: false, textContent: '', value: '', disabled: false, style: {}, dataset: {},
+      classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)), contains: name => classes.has(name) },
+      addEventListener: (type, fn) => { listeners[type] = fn; },
+      fire(type) { if (!this.disabled) return listeners[type]?.({}); } };
+  };
+  const el = name => { if (!parts.has(name)) parts.set(name, part()); return parts.get(name); };
+  const host = Object.assign(part(), { querySelector: selector => el(/data-ai="(.+)"/.exec(selector)[1]) });
+  const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  const page = { reply };
+  const invoke = async (command, args) => {
+    calls.push([command, args]);
+    if (command === 'get_ai_clips_status') { if (page.reply instanceof Error) throw page.reply; return structuredClone(page.reply); }
+    return answers[command] ?? { ok: true, bookmarkId: 9 };
+  };
+  const target = new EventTarget();
+  const make = () => createAiClips({ host, invoke, objective: () => ({ id: 7, title: 'Trade when they miss' }), target, storage, timers,
+    play: (start, end) => played.push([start, end]), onKept: async id => { kept.push(id); },
+    canRecord: () => canRecord, record: id => recorded.push(id) });
+  return { host, el, calls, played, kept, recorded, timers, page, target, panel: make(), writes: () => calls.filter(([c]) => c !== 'get_ai_clips_status') };
+}
+
+test('the panel stays hidden unless the server allows the account', async () => {
+  for (const reply of [status({ allowed: false }), new Error('offline')]) {
+    const f = setup(reply);
+    await f.panel.check(42);
+    assert.equal(f.host.hidden, true);
+  }
+  const f = setup(status({ state: '' }));
+  await f.panel.check(42);
+  assert.equal(f.host.hidden, false);
+  assert.equal(f.el('find').textContent, 'Find clips');
+  assert.match(f.el('message').textContent, /Trade when they miss/);
+  await f.panel.check(0);
+  assert.equal(f.host.hidden, true);
+});
+
+test('Find clips asks for the objective in focus and never searches without a click', async () => {
+  const f = setup(status({ state: '' }));
+  await f.panel.check(42);
+  assert.deepEqual(f.writes(), []);
+  f.page.reply = status({ state: 'running', progress: 0.42 });
+  await f.el('find').fire('click');
+  assert.deepEqual(f.writes(), [['find_ai_clips', { payload: { gameId: 42, objectiveId: 7 } }]]);
+  assert.match(f.el('message').textContent, /42%/);
+  assert.equal(f.el('fill').style.width, '42%');
+  assert.deepEqual([f.el('find').hidden, f.el('stop').hidden, f.timers.live], [true, false, 1]);
+  f.page.reply = status({ state: 'running', waiting: true });
+  f.target.dispatchEvent(Object.assign(new Event('revu:ai-clips-progress'), { detail: { gameId: 42 } }));
+  await flush();
+  assert.match(f.el('message').textContent, /Waiting until you are out of champ select/);
+  f.page.reply = status({ clips: [clip('a', 95)] });
+  f.target.dispatchEvent(Object.assign(new Event('revu:ai-clips-progress'), { detail: { gameId: 42 } }));
+  await flush();
+  assert.equal(f.timers.live, 0);
+  assert.equal(f.el('card').hidden, false);
+  assert.deepEqual(f.played, [], 'a finished search never starts the video by itself');
+});
+
+test('one clip at a time: keeping saves the player\'s words and plays the next', async () => {
+  const f = setup(status({ clips: [clip('a', 95), clip('b', 200)] }));
+  await f.panel.check(42);
+  assert.deepEqual([f.el('count').textContent, f.el('clock').textContent, f.el('find').hidden], ['2 to look at', '1:35', true]);
+  f.el('watch').fire('click');
+  f.el('note').value = '  Stay out of W range ';
+  f.el('note').fire('input');
+  f.page.reply = status({ clips: [clip('a', 95, 'kept'), clip('b', 200)] });
+  await f.el('keep').fire('click');
+  assert.deepEqual(f.writes(), [['keep_ai_clip', { payload: { gameId: 42, clipId: 'a', note: 'Stay out of W range' } }]]);
+  assert.deepEqual([f.kept, f.played], [[9], [[80, 105], [185, 210]]]);
+  assert.deepEqual([f.el('clock').textContent, f.el('note').value], ['3:20', '']);
+});
+
+test('a status read never overwrites what is being typed, and a failed save keeps it', async () => {
+  const f = setup(status({ clips: [clip('a', 95)] }), { answers: { keep_ai_clip: { ok: false, error: 'save_failed' } } });
+  await f.panel.check(42);
+  f.el('note').value = 'half a thought';
+  f.el('note').fire('input');
+  f.target.dispatchEvent(Object.assign(new Event('revu:ai-clips-progress'), { detail: { gameId: 42 } }));
+  await flush();
+  await f.el('keep').fire('click');
+  assert.equal(f.el('note').value, 'half a thought');
+  assert.equal(f.el('message').textContent, aiClipProblem('save_failed'));
+  assert.equal(f.el('message').classList.contains('is-error'), true);
+  await f.panel.check(0);
+  await f.panel.check(42);
+  assert.equal(f.el('note').value, 'half a thought', 'leaving the page and coming back keeps the draft');
+});
+
+test('drop can be undone', async () => {
+  const f = setup(status({ clips: [clip('a', 95)] }));
+  await f.panel.check(42);
+  f.page.reply = status({ clips: [clip('a', 95, 'dropped')] });
+  f.el('drop').fire('click');
+  await flush();
+  assert.deepEqual([f.el('card').hidden, f.el('undo').hidden, f.el('message').textContent], [true, false, 'Dropped.']);
+  f.page.reply = status({ clips: [clip('a', 95)] });
+  f.el('undo').fire('click');
+  await flush();
+  assert.deepEqual(f.writes().map(([, a]) => a.payload.dropped), [true, false]);
+  assert.deepEqual([f.el('card').hidden, f.el('undo').hidden], [false, true]);
+});
+
+test('saying it out loud keeps the clip, then opens the narration', async () => {
+  const f = setup(status({ clips: [clip('a', 95), clip('b', 200)] }));
+  await f.panel.check(42);
+  f.page.reply = status({ clips: [clip('a', 95, 'kept'), clip('b', 200)] });
+  await f.el('record').fire('click');
+  assert.deepEqual([f.kept, f.recorded, f.played], [[9], [9], []]);
+
+  const silent = setup(status({ clips: [clip('a', 95)] }), { canRecord: false });
+  await silent.panel.check(42);
+  assert.equal(silent.el('record').hidden, true);
+});
+
+test('results and failures are worded', async () => {
+  for (const [over, text] of [[{ reason: 'none' }, /No clear moments/], [{ reason: 'not_visible' }, /can't show this objective/],
+    [{ state: 'failed', reason: 'quota' }, /limit is used up/], [{ clips: [clip('a', 95, 'kept')] }, /been through every clip/]]) {
+    const f = setup(status(over));
+    await f.panel.check(42);
+    assert.match(f.el('message').textContent, text);
+    assert.equal(f.el('find').textContent, 'Search again');
+  }
+  assert.equal(aiClipClock(754.6), '12:34');
+  assert.equal(aiClipProblem('anything'), 'Something went wrong. Try again.');
+});

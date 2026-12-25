@@ -8,7 +8,7 @@ Revu sits alongside the League client and turns each game into a short, structur
 
 Rules you set (a daily game cap, a loss-streak cool-off, a curfew) can be flagged as **hard stops**: while one is tripped, Revu cancels the League client's own queue instead of just showing you a warning, and shows you the plan you wrote for that moment. An override is one click, but only after a 60-second hold, and it's counted.
 
-Reviews and objectives are stored locally in SQLite, with no cloud synchronization. Account linking and Match-V5 lookups use Revu's Cloudflare proxy; sharing a clip uploads the selected media. The desktop app runs on Electron; Revu does not turn on Electron's crash reporter.
+Reviews and objectives are stored locally in SQLite, with no cloud synchronization. Account linking and Match-V5 lookups use Revu's Cloudflare proxy; sharing a clip uploads the selected media. For accounts the server allows, AI clip finding sends still pictures from a recording, with the chat area blacked out, through the proxy to Anthropic. The desktop app runs on Electron; Revu does not turn on Electron's crash reporter.
 
 ## Install
 

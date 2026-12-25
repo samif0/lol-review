@@ -112,6 +112,12 @@ const definitions = {
   start_vod_share: post("/api/vod-share/start", { timeoutMs: 60_000 }),
   cancel_vod_share: post("/api/vod-share/cancel"),
   stop_vod_share: post("/api/vod-share/stop", { timeoutMs: 30_000 }),
+  // AI clip finding: find answers at once and aiClipsProgress SSE events say when to re-read the status.
+  get_ai_clips_status: get("/api/ai-clips/status", { gameId: 'integer' }),
+  find_ai_clips: post("/api/ai-clips/find"),
+  cancel_ai_clips: post("/api/ai-clips/cancel"),
+  keep_ai_clip: post("/api/ai-clips/keep", { timeoutMs: 280_000 }),
+  drop_ai_clip: post("/api/ai-clips/drop"),
   // C0.7: no main-to-sidecar call may wait longer than 290 s (undici gives up on
   // response headers at 300 s), so the synchronous backfill is bounded just below it.
   run_backfill: post("/api/backfill/start", { payload: false, timeoutMs: 290_000 }),
