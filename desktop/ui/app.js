@@ -4,16 +4,16 @@ import { getInvoke } from './platform/index.mjs';
 import { objectiveMetaText } from './objective-labels.mjs';
 import { mountMissedGames } from './missed-games.mjs';
 import { registerLeaveGuard } from './leave-guard.mjs';
-import { mountJournalTakeaway, relativeDay } from './journal-takeaway.mjs';
-import { mountPatternPill } from './home-patterns.mjs';
+import { mountJournalTakeaway } from './journal-takeaway.mjs';
+import { watchPatternTrend } from './home-patterns.mjs';
+import { planHome, leadView, rowView, sessionView, sessionState, suggestedFocus, todayLine } from './home-plan.mjs';
 
-// Revu Home: a greeting, one composer that starts or finishes a session, a few
-// suggestions, the matches ready to review and the last 30 days. Renders the JSON
-// returned by the desktop command `get_dashboard`. Every server string is written
-// with textContent (never innerHTML). Meaning colors come from data-result and the
-// theme tokens, never from the snapshot's hex fields.
-
-const REVIEW_ROWS = 3;
+// Revu Home: the one thing to do next, what follows it, and the last 30 days. The order
+// and the words come from home-plan.mjs; this file paints them and runs the composer that
+// starts or finishes a session. Renders the JSON returned by the desktop command
+// `get_dashboard`. Every server string is written with textContent (never innerHTML).
+// Meaning colors come from data-result and the theme tokens, never from the snapshot's
+// hex fields.
 
 // ── data fetch ──────────────────────────────────────────────────────────────
 async function fetchDashboard() {
@@ -35,12 +35,7 @@ function renderHeader(d) {
     show($('hero-account'), unlinked);
   }
 
-  const total = stats.totalGames || 0;
-  const statusB = document.querySelector('#statusline b');
-  statusB.textContent = total === 0 ? 'No games yet today.' : `${total} game${total === 1 ? '' : 's'} today.`;
-  const line = $('statusline');
-  // Clear any older trailing status text while retaining the daily game count.
-  while (line.lastChild && line.lastChild !== statusB) line.removeChild(line.lastChild);
+  $('status-text').textContent = todayLine(stats);
 }
 
 // ── render: the composer ────────────────────────────────────────────────────
@@ -57,42 +52,53 @@ let _coachTouched = false;
 
 function renderNextStep(d) {
   const intent = d.intent || {};
-  const blockActive = !!intent.sessionIntention && (intent.debriefRating == null);
-  _blockActive = blockActive;
+  const state = sessionState(d);
+  _blockActive = state !== 'idle';
   const cta = $('nextstep-cta');
-  $('nextstep').classList.toggle('is-active', blockActive);
+  $('nextstep').classList.toggle('is-active', _blockActive);
   _coachSeed = !!intent.withCoach;
   if (!_coachTouched) setCoach(_coachSeed);
   renderStintLine(d);
 
-  if (blockActive) {
-    // A session carried over from a prior day (started, never finished) still gets
-    // Finish session so it can be closed. Its own date rides on the button so
-    // end_block targets that row, not just today.
-    const carried = !!intent.carriedOver;
-    const blockTag = [
-      intent.stintBlockNumber != null ? `Block #${intent.stintBlockNumber}` : '',
-      intent.withCoach ? 'With coach' : '',
-    ].filter(Boolean).join(' · ');
-    const baseKicker = carried ? 'Previous session' : 'Session in progress';
-    $('nextstep-k').textContent = blockTag ? `${baseKicker} · ${blockTag}` : baseKicker;
-    $('nextstep-h').textContent = String(intent.sessionIntention);
-    $('nextstep-p').textContent = carried
-      ? 'Finish your last session. Take a moment to reflect on how it went.'
-      : "When you're done playing, close the session with a quick reflection.";
-    cta.textContent = 'Finish session';
-    cta.dataset.action = 'end_block';
-    if (intent.blockDate) cta.dataset.blockDate = String(intent.blockDate);
-    else delete cta.dataset.blockDate;
-    return;
-  }
-  delete cta.dataset.blockDate;
-  if (_finishOpen) closeFinishEditor({ restoreFocus: false });
-  $('nextstep-k').textContent = '';
-  $('nextstep-h').textContent = '';
-  $('nextstep-p').textContent = '';
-  cta.textContent = 'Start session';
-  cta.dataset.action = 'start_block';
+  const view = sessionView(d);
+  $('nextstep-k').textContent = view.kicker;
+  $('nextstep-h').textContent = view.title;
+  $('nextstep-h').classList.toggle('own-words', view.own);
+  $('nextstep-p').textContent = view.detail;
+  // While a session runs the next step is a game, not this button, so it stays quiet.
+  cta.classList.toggle('ui-btn-primary', state !== 'running');
+  cta.classList.toggle('ui-btn-quiet', state === 'running');
+  cta.textContent = _blockActive ? 'Finish session' : 'Start session';
+  cta.dataset.action = _blockActive ? 'end_block' : 'start_block';
+  // A session carried over from a prior day (started, never finished) can still be closed.
+  // Its own date rides on the button so end_block targets that row, not just today.
+  if (_blockActive && intent.blockDate) cta.dataset.blockDate = String(intent.blockDate);
+  else delete cta.dataset.blockDate;
+  if (!_blockActive && _finishOpen) closeFinishEditor({ restoreFocus: false });
+  fillSuggestedFocus(d);
+}
+
+// ── the composer as a step ──────────────────────────────────────────────────
+// When the session is the next step the composer leads the page. As a later step it is
+// one row that opens in place; it stays open while it holds the player's work.
+let _sessionLeads = true;
+let _composerOpen = false;
+function setComposerOpen(on) {
+  _composerOpen = !!on;
+  $('nextstep').classList.toggle('is-open', _composerOpen);
+  $('nextstep-open').setAttribute('aria-expanded', String(_composerOpen));
+}
+function placeComposer(leads) {
+  const composer = $('nextstep'), slot = $(leads ? 'home-lead-slot' : 'home-session-slot');
+  _sessionLeads = leads;
+  composer.classList.toggle('is-lead', leads);
+  if (composer.parentElement === slot) return;
+  // Moving a node drops its focus, so give it back to whoever had it.
+  const focused = document.activeElement;
+  const held = !!focused && composer.contains(focused);
+  slot.appendChild(composer);
+  if (!leads) setComposerOpen(held || hasActiveWork());
+  if (held) focused.focus();
 }
 
 // v3.3: an old coaching stint in the composer footer: name, blocks so far and the
@@ -132,15 +138,24 @@ function toggleCoach() {
   syncActiveWork();
 }
 
-// ── the objective pill (D5: choosing one only fills in the intention) ─────────
+// ── the focus Home suggests, and the objectives to pick from ────────────────
+// The field arrives filled with the priority objective, so starting a session is one
+// press. Those words are Home's until the player edits them: they never count as unsaved
+// work, and an emptied field stays empty.
+let _suggested = '';
+let _edited = false;
+function fillSuggestedFocus(d) {
+  const input = $('nextstep-input');
+  const words = String(input.value || '');
+  const untouched = !_edited && (!words.trim() || words === _suggested);
+  _suggested = suggestedFocus(d);
+  if (untouched) input.value = _blockActive ? '' : _suggested;
+  $('nextstep-open-focus').textContent = _suggested ? `Focus: ${_suggested}` : 'Pick one focus, then queue';
+}
+
 let _objectives = [];
-let _chosenObjective = '';
-function renderObjectivePill(d) {
+function renderObjectives(d) {
   _objectives = (Array.isArray(d.activeObjectives) ? d.activeObjectives : []).filter(o => o && o.title);
-  const label = $('nextstep-objective-label');
-  if (!label) return;
-  const priority = _objectives.find(o => o.isPriority) || _objectives[0];
-  label.textContent = _chosenObjective || (priority ? priority.title : 'Learning objectives');
   if (_menuOpen) buildObjectiveMenu();
 }
 
@@ -198,8 +213,7 @@ function chooseObjective(objective) {
   const title = String(objective?.title || '').slice(0, 120);
   if (!input || !title) return;
   input.value = title;
-  _chosenObjective = title;
-  $('nextstep-objective-label').textContent = title;
+  _edited = true;
   closeObjectiveMenu();
   input.focus();
   syncActiveWork();
@@ -220,23 +234,27 @@ function selectedRating() {
   const value = Number(checked?.value);
   return Number.isInteger(value) && value >= 1 && value <= 10 ? value : 0;
 }
+/** The player's own words in the field, not the focus Home suggested. */
+function typedFocus() {
+  const words = composerText();
+  return words !== _suggested ? words : '';
+}
 /** Words or a rating the player would lose by leaving. */
 function composerDirty() {
-  if (composerText()) return true;
+  if (typedFocus()) return true;
   return _finishOpen && (selectedRating() > 0 || String($('nextstep-note')?.value || '').trim() !== '');
 }
 function hasActiveWork() {
-  return _finishOpen || !!composerText() || (_coachTouched && _withCoach !== _coachSeed);
+  return _finishOpen || !!typedFocus() || (_coachTouched && _withCoach !== _coachSeed);
 }
 function syncActiveWork() { setActiveWork(hasActiveWork()); }
 
 function resetComposer() {
   const input = $('nextstep-input');
-  if (input) input.value = '';
-  _chosenObjective = '';
+  if (input) input.value = _suggested;
+  _edited = false;
   _coachTouched = false;
   setCoach(_coachSeed);
-  renderObjectivePill(_snapshot || {});
   syncActiveWork();
 }
 
@@ -252,6 +270,8 @@ let _starting = false;
 async function submitIntent() {
   if (_blockActive || _starting) return;
   const input = $('nextstep-input');
+  // Never start a session from a composer the player cannot see.
+  if (!_sessionLeads && !_composerOpen) { openComposer(); return; }
   const intention = composerText();
   if (!intention) { input?.focus(); return; }
   const invoke = await getInvoke();
@@ -269,7 +289,7 @@ async function submitIntent() {
       detail: { intention },
     }));
     input.value = '';
-    _chosenObjective = '';
+    _edited = false;
     _coachTouched = false;
     syncActiveWork();
     await loadDashboard();
@@ -343,92 +363,84 @@ async function submitFinish() {
   }
 }
 
+/** Shows the composer and puts the cursor on its focus, selected while it is still Home's suggestion. */
+function openComposer() {
+  if (!_sessionLeads) setComposerOpen(true);
+  const input = $('nextstep-input');
+  input.focus();
+  if (_suggested && input.value === _suggested) input.select();
+}
+
 // ── the sidebar's Start a session (window.__revuStartSession) ───────────────
-// Focuses the composer: the intention field, or Finish session while a session runs.
+// Opens the composer on its intention field, or Finish session while a session runs.
 // With the Finish editor open, Finish session is hidden, so focus goes to the rating
 // (the chosen one, else the first) or Save reflection instead.
 // It never reloads the page, so nothing typed is lost.
+let _startAsked = false;
 function startSession() {
+  if (!_snapshot) { _startAsked = true; return true; }   // the first render opens it
   if (_finishOpen) {
     (document.querySelector('#nextstep-rate input:checked')
       || document.querySelector('#nextstep-rate input')
       || $('nextstep-save'))?.focus();
   } else if (_blockActive) $('nextstep-cta')?.focus();
-  else $('nextstep-input')?.focus();
+  else openComposer();
   return true;
 }
 try { window.__revuStartSession = startSession; } catch (_) { /* non-window host */ }
 
-// ── render: suggestions and the matches ready to review ─────────────────────
-const matchupOf = g => {
-  const champ = g.championName || 'Game';
-  return g.enemyChampion ? `${champ} vs ${g.enemyChampion}` : champ;
-};
-const initialsOf = name => String(name || '').replace(/[^\p{L}]/gu, '').slice(0, 2);
-function kdaOf(g) {
-  if ([g.kills, g.deaths, g.assists].every(Number.isFinite)) return `${g.kills} / ${g.deaths} / ${g.assists}`;
-  return g.kdaText ? String(g.kdaText).split('/').map(part => part.trim()).join(' / ') : '';
+// ── render: the next step and what follows ──────────────────────────────────
+let _trend = null;   // a mistake trend ready to review (home-patterns.mjs)
+
+function renderLead(step, d) {
+  const isSession = step.kind === 'session';
+  show($('home-next'), !isSession);
+  if (isSession) return;
+  const view = leadView(step, d);
+  $('home-next-h').textContent = view.title;
+  const result = $('home-next-result');
+  result.textContent = view.result.word;
+  if (view.result.key) result.dataset.result = view.result.key;
+  else delete result.dataset.result;
+  show(result, !!view.result.word);
+  $('home-next-details').textContent = view.meta;
+  show($('home-next-meta'), !!(view.result.word || view.meta));
+  $('home-next-focus-label').textContent = view.focusLabel;
+  $('home-next-focus-text').textContent = view.focus;
+  show($('home-next-focus'), !!view.focus);
+  $('home-next-why').textContent = view.why;
+  show($('home-next-why'), !!view.why);
+  const go = $('home-next-go');
+  go.textContent = view.action;
+  go.href = view.href;
+  const skip = $('home-next-skip');
+  show(skip, !!view.skipId);
+  if (view.skipId) {
+    skip.dataset.gameId = view.skipId;
+    skip.setAttribute('aria-label', `Skip review for ${view.skipName}`);
+  } else delete skip.dataset.gameId;
 }
-function setText(root, selector, value) {
-  const el = root.querySelector(selector);
-  if (el) el.textContent = value;
+
+function stepRow(step, d) {
+  const view = rowView(step, d);
+  const el = tpl('tpl-step');
+  el.querySelector('.home-step').href = view.href;
+  el.querySelector('use').setAttribute('href', `#home-i-${view.icon}`);
+  el.querySelector('.home-step-t').textContent = view.title;
+  el.querySelector('.home-step-s').textContent = view.sub;
   return el;
 }
 
-function renderSuggestion(g) {
-  const pill = $('home-suggest-review');
-  if (!pill) return;
-  show(pill, !!g);
-  if (!g) return;
-  pill.href = `review.html?gameId=${encodeURIComponent(g.gameId)}`;
-  $('home-suggest-review-text').textContent = `Review ${matchupOf(g)}`;
-}
-
-function reviewRow(g, today) {
-  const el = tpl('tpl-gamerow');
-  const matchup = matchupOf(g);
-  setText(el, '.vline', matchup);
-  setText(el, '.home-champ', initialsOf(g.championName || 'Game'));
-  const outcome = g.isRemake ? 'remake' : typeof g.win === 'boolean' ? (g.win ? 'win' : 'loss') : '';
-  const result = el.querySelector('.home-review-result');
-  result.textContent = outcome === 'remake' ? 'Remake' : outcome ? (g.win ? 'Victory' : 'Defeat') : (g.winLossText || '');
-  show(result, !!result.textContent);
-  if (outcome) result.dataset.result = outcome;
-  const day = relativeDay(g.datePlayed, today);
-  const when = day ? day[0].toUpperCase() + day.slice(1) : g.datePlayed;
-  const meta = [g.gameMode, g.duration, when].filter(Boolean);
-  setText(el, '.home-review-meta', meta.length ? meta.join(' · ') : (g.metaLine || ''));
-  setText(el, '.home-kda', kdaOf(g));
-  const open = el.querySelector('.home-review-open');
-  open.href = `review.html?gameId=${encodeURIComponent(g.gameId)}`;
-  open.setAttribute('aria-label', `Review ${matchup}`);
-  const skip = el.querySelector('.home-review-skip');
-  skip.dataset.gameId = String(g.gameId);
-  skip.setAttribute('aria-label', `Skip review for ${matchup}`);
-  return el;
-}
-
-// The count covers the whole recent queue; the snapshot's item list is capped, so its
-// length is not the pending count. Home shows the newest few and links to the rest.
-function renderUnreviewed(d) {
-  const u = d.unreviewed || {};
-  const host = $('unreviewed');
-  clear(host);
-  const items = Array.isArray(u.items) ? u.items : [];
-  const total = Number(u.count);
-  const count = u.allReviewed ? 0 : u.count != null && Number.isFinite(total)
-    ? Math.max(0, Math.trunc(total)) : items.length;
-  const pending = count > 0;
-  show($('review-inbox'), pending);
-  show($('unreviewed-empty'), !pending);
-  document.querySelector('.home-page')?.classList.toggle('has-pending-review', pending);
-
-  const rows = pending ? items.filter(item => item && item.gameId != null && !item.hasReview).slice(0, REVIEW_ROWS) : [];
-  const remaining = Math.max(0, count - rows.length);
-  show($('review-queue-footer'), pending && remaining > 0);
-  $('review-queue-more').textContent = `${remaining} ${rows.length ? 'more ' : ''}waiting`;
-  renderSuggestion(rows[0] || null);
-  for (const g of rows) host.appendChild(reviewRow(g, d.today));
+function renderPlan(d) {
+  const [lead, ...then] = planHome(d, { trend: _trend });
+  const sessionLeads = lead.kind === 'session';
+  renderLead(lead, d);
+  placeComposer(sessionLeads);
+  const list = $('home-then-list');
+  clear(list);
+  for (const step of then) if (step.kind !== 'session') list.appendChild(stepRow(step, d));
+  show($('home-then'), then.length > 0);
+  $('home-then-h').textContent = sessionLeads && lead.state === 'running' ? "When you're done playing" : 'After that';
 }
 
 // ── render: the last 30 days ────────────────────────────────────────────────
@@ -466,6 +478,7 @@ function renderError(err) {
   const panel = $('errpanel');
   $('err-detail').textContent = (err && err.message) ? err.message : String(err);
   show(panel, true);
+  document.querySelector('.home-page')?.classList.remove('is-loading');
 }
 function clearError() { show($('errpanel'), false); }
 
@@ -475,11 +488,12 @@ let _takeaway = null;
 function render(d) {
   _snapshot = d;
   clearError();
+  document.querySelector('.home-page')?.classList.remove('is-loading');
   renderHeader(d);
   renderNextStep(d);
-  renderObjectivePill(d);
+  renderObjectives(d);
+  renderPlan(d);
   renderStats(d);
-  renderUnreviewed(d);
   _takeaway?.update(d);
   honorIntentDeepLink(d);
 }
@@ -492,22 +506,22 @@ function honorIntentDeepLink(d) {
   if (_intentDeepLinkDone) return;
   _intentDeepLinkDone = true;
   const wanted = new URLSearchParams(window.location.search).get('intent');
-  if (wanted !== 'startblock') return;
-  const intent = (d && d.intent) || {};
-  const blockActive = !!intent.sessionIntention && (intent.debriefRating == null);
-  if (blockActive) return;
-  $('nextstep-input')?.focus();
+  if (wanted !== 'startblock' && !_startAsked) return;
+  if (sessionState(d) !== 'idle') return;
+  openComposer();
 }
 
 // ── load orchestration ──────────────────────────────────────────────────────
 // Electron waits for the sidecar to answer before it loads the shell, so a
 // failed load is a real error: show it rather than retrying.
 let _loading = false;
+let _firstTrend = null;   // boot's first pattern check, so the page paints once in its final order
 async function loadDashboard() {
   if (_loading) return;
   _loading = true;
   try {
-    render(await fetchDashboard());
+    const [d] = await Promise.all([fetchDashboard(), _firstTrend]);
+    render(d);
   } catch (err) {
     renderError(err);
     console.error('[dashboard] load failed:', err);
@@ -527,7 +541,7 @@ window.addEventListener('revu:remake-updated', () => {
 // ── single delegated action handler ─────────────────────────────────────────
 // start_block  = Start session: invoke('start_block') with the composer's intention.
 // end_block    = Finish session: opens the rating and note inside the composer.
-// skip_review  = the per-row Skip → invoke('skip_review',{gameId}), reload.
+// skip_review  = Skip on the next match → invoke('skip_review',{gameId}), reload.
 // run_reset    = minimal mid-session reset → invoke('run_reset',{…}); the full
 //                ritual lives on the Tilt page. Only fires if such a control is rendered.
 // open_review  = a whole game row → that game's review page.
@@ -597,19 +611,29 @@ document.addEventListener('click', async (ev) => {
   // `disabled` only exists on form controls; a game row is a <div>, so guard.
   const canDisable = 'disabled' in target;
   if (canDisable) target.disabled = true;
+  let skipped = false;
   try {
     // Only write commands (run_reset, skip_review, end_stint) reach this dynamic
     // site; every command here takes a single `payload` arg. Wrap accordingly.
     await invoke(action, { payload: args });
     if (action === 'skip_review') announceGamesChanged();
     await loadDashboard();
+    skipped = action === 'skip_review';
   } catch (err) {
     renderError(err);
     console.error(`[dashboard] action "${action}" failed:`, err);
   } finally {
     if (canDisable) target.disabled = false;
+    if (skipped) focusNextStep();
   }
 });
+
+// Disabling Skip dropped its focus. The next match brings it back; without one, the
+// heading of whatever leads now takes it.
+function focusNextStep() {
+  const skip = $('home-next-skip');
+  (_sessionLeads ? $('nextstep-h') : skip.hidden ? $('home-next-h') : skip).focus();
+}
 
 // The shell's sidebar (recent matches, review count) refreshes when a page changes the
 // match list without loading a new page (shell-recent.mjs).
@@ -632,18 +656,13 @@ document.addEventListener('keydown', (ev) => {
 // ── composer wiring (real DOM only) ─────────────────────────────────────────
 function wireComposer() {
   const input = $('nextstep-input');
-  input?.addEventListener('input', () => {
-    // The pill names the objective while its words are still in the field.
-    if (_chosenObjective && !input.value.includes(_chosenObjective)) {
-      _chosenObjective = '';
-      renderObjectivePill(_snapshot || {});
-    }
-    syncActiveWork();
-  });
+  input?.addEventListener('input', () => { _edited = true; syncActiveWork(); });
   input?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); void submitIntent(); }
     else if (ev.key === 'Escape' && hasActiveWork()) { ev.preventDefault(); resetComposer(); }
+    else if (ev.key === 'Escape' && !_sessionLeads) { ev.preventDefault(); setComposerOpen(false); $('nextstep-open')?.focus(); }
   });
+  $('nextstep-open')?.addEventListener('click', () => (_composerOpen ? setComposerOpen(false) : openComposer()));
   $('nextstep-coach')?.addEventListener('click', toggleCoach);
 
   const pill = $('nextstep-objective');
@@ -719,12 +738,20 @@ const missedGamesOptions = {
   },
 };
 
+// A mistake trend ready to review joins the plan. The first check is waited for, but never
+// long: a slow one adds its step when it lands.
+const TREND_WAIT_MS = 400;
+function onTrend(trend) {
+  _trend = trend;
+  if (_snapshot) renderPlan(_snapshot);
+}
+
 function boot() {
   wireComposer();
   wireLeaving();
   _takeaway = mountJournalTakeaway(document, { readSnapshot });
+  _firstTrend = Promise.race([watchPatternTrend(onTrend).first, new Promise(resolve => setTimeout(resolve, TREND_WAIT_MS))]);
   void loadDashboard();
-  mountPatternPill(document);   // a mistake trend ready to review (home-patterns.mjs)
   void mountMissedGames(document, missedGamesOptions);
 }
 

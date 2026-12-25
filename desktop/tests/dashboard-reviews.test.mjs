@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
-import { relativeDay } from '../ui/journal-takeaway.mjs';
+import * as homePlan from '../ui/home-plan.mjs';
+
+// Reviews on Home: the newest pending match leads, the rest of the queue is one step under it.
 
 const source = (await readFile(new URL('../ui/app.js', import.meta.url), 'utf8')).replace(/^import .*?;\r?\n/gm, '');
 
@@ -19,10 +21,13 @@ function fixture(reply = async () => ({})) {
         remove: (...values) => values.forEach(value => names.delete(value)),
         toggle(name, force) { const active = force ?? !names.has(name); if (active) names.add(name); else names.delete(name); return active; },
       },
-      appendChild(child) { this.children.push(child); child.parent = this; },
+      appendChild(child) { if (child.parent) child.parent.removeChild(child); this.children.push(child); child.parent = this; },
+      removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parent = null; },
+      get parentElement() { return this.parent || null; },
+      contains(node) { return node === this || this.children.some(child => child.contains(node)); },
       addEventListener() {},
-      focus() {},
-      removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+      focus() { document.activeElement = this; },
+      select() {},
       querySelector(selector) { return this.selectors.get(selector) || null; },
       setAttribute(name, value) { attributes.set(name, String(value)); },
       getAttribute: name => attributes.get(name) ?? null,
@@ -36,8 +41,10 @@ function fixture(reply = async () => ({})) {
   const $ = id => { if (!ids.has(id)) ids.set(id, element()); return ids.get(id); };
   const page = element();
   $('statusline').appendChild($('status-text'));
+  $('home-lead-slot').appendChild($('nextstep'));
+  $('home-next-skip').tagName = 'BUTTON'; $('home-next-skip').dataset.action = 'skip_review'; $('home-next-skip').disabled = false;
   const document = {
-    readyState: 'loading',
+    readyState: 'loading', activeElement: null,
     querySelector: selector => selector === '.home-page' ? page : selector === '#statusline b' ? $('status-text') : null,
     querySelectorAll: () => [],
     createElement: tag => element(tag.toUpperCase()),
@@ -54,28 +61,23 @@ function fixture(reply = async () => ({})) {
     addEventListener(type, listener) { windowListeners.set(type, listener); },
     top: { dispatchEvent(event) { announced.push(event.type); return true; } } };
   class CustomEvent { constructor(type) { this.type = type; } }
-  const context = vm.createContext({ document, window: scope, $, URLSearchParams, encodeURIComponent, relativeDay, CustomEvent,
+  const context = vm.createContext({ document, window: scope, $, URLSearchParams, CustomEvent, ...homePlan,
     console: { error() {}, info() {} },
-    objectiveMetaText: () => '', registerLeaveGuard: () => ({}), mountJournalTakeaway: () => null, mountMissedGames: async () => null,
+    objectiveMetaText: () => '', registerLeaveGuard: () => ({}), mountJournalTakeaway: () => null, mountMissedGames: async () => null, watchPatternTrend: () => ({}),
     show: (node, on) => { if (node) node.hidden = !on; },
     clear: node => { node.children = []; },
     tpl(name) {
       const node = element();
-      const selectors = name === 'tpl-gamerow'
-        ? ['.vline', '.home-champ', '.home-review-result', '.home-review-meta', '.home-kda', '.home-review-open', '.home-review-skip']
-        : ['.k', '.v', '.s'];
-      for (const selector of selectors) {
-        const child = element(selector === '.home-review-open' ? 'A' : selector === '.home-review-skip' ? 'BUTTON' : 'DIV');
-        if (selector === '.home-review-skip') { child.dataset.action = 'skip_review'; child.disabled = false; }
-        node.selectors.set(selector, child); node.appendChild(child);
-      }
+      for (const selector of name === 'tpl-step' ? ['.home-step', 'use', '.home-step-t', '.home-step-s'] : ['.k', '.v', '.s']) node.selectors.set(selector, element());
       return node;
     },
     readSnapshot: async (command, sample) => { requests.push({ command, sample }); return reply(); },
     getInvoke: async () => async (command, args) => { writes.push({ command, args: JSON.parse(JSON.stringify(args)) }); },
   });
-  vm.runInContext(`${source}\nglobalThis.hooks = { render, renderUnreviewed, loadDashboard };`, context);
-  return { $, page, scope, hooks: context.hooks, requests, writes, emit, announced,
+  vm.runInContext(`${source}\nglobalThis.hooks = { render, loadDashboard, onTrend };`, context);
+  const rows = () => $('home-then-list').children.map(row => ({ title: row.querySelector('.home-step-t').textContent,
+    sub: row.querySelector('.home-step-s').textContent, href: row.querySelector('.home-step').href, icon: row.querySelector('use').getAttribute('href') }));
+  return { $, page, scope, rows, focused: () => document.activeElement, hooks: context.hooks, requests, writes, emit, announced,
     fire: (type, detail) => windowListeners.get(type)?.({ detail }) };
 }
 
@@ -92,75 +94,87 @@ test('a remake verdict change refetches Home unless an inline editor is open', a
   assert.equal(f.requests.length, 1, 'an open Start/End Block editor is never reloaded');
 });
 
-test('pending review uses the authoritative queue count even when returned matches are capped', () => {
+test('the newest match leads and the rest of the queue is one step, counted by the server', () => {
   const f = fixture();
   const items = Array.from({ length: 8 }, (_, index) => ({ ...pendingMatch, gameId: 42 - index }));
   f.hooks.render(snapshot(items, 12));
-  assert.equal(f.$('review-inbox').hidden, false);
-  assert.equal(f.page.classList.contains('has-pending-review'), true);
-  assert.equal(f.$('unreviewed').children.length, 3, 'Home lists the newest three instead of reproducing the whole queue');
-  assert.deepEqual(f.$('unreviewed').children.map(row => row.querySelector('.home-review-skip').dataset.gameId), ['42', '41', '40']);
-  assert.equal(f.$('review-queue-footer').hidden, false);
-  assert.equal(f.$('review-queue-more').textContent, '9 more waiting');
+  assert.equal(f.$('home-next').hidden, false);
+  assert.equal(f.$('home-next-h').textContent, 'Review Qiyana vs Kindred');
+  assert.equal(f.$('home-next-go').href, 'review.html?gameId=42');
+  assert.equal(f.$('home-next-go').textContent, 'Review match');
+  assert.equal(f.$('home-then').hidden, false);
+  assert.deepEqual(f.rows(), [{ title: 'Review 11 more matches', sub: 'Qiyana vs Kindred, Qiyana vs Kindred and 9 more',
+    href: 'games.html?view=queue', icon: '#home-i-review' }], 'Home names the queue instead of reproducing it');
 
   f.hooks.render(snapshot([{ ...pendingMatch, hasReview: true }], 2));
-  assert.equal(f.$('unreviewed').children.length, 0, 'a reviewed match is never offered for review');
-  assert.equal(f.$('review-queue-more').textContent, '2 waiting');
+  assert.equal(f.$('home-next-h').textContent, 'Review 2 matches', 'a reviewed match is never offered for review');
+  assert.equal(f.$('home-next-go').href, 'games.html?view=queue');
+  assert.equal(f.$('home-next-skip').hidden, true, 'only a single match can be skipped');
+  assert.equal(f.$('home-next-skip').dataset.gameId, undefined);
 });
 
-test('each row reads like the library: initials, result, details, KDA, and a suggestion pill for the newest', () => {
+test('the lead reads like the library: result, KDA, length, day, and the objective to check', () => {
   const f = fixture();
-  f.hooks.render({ ...snapshot([pendingMatch, { ...pendingMatch, gameId: 41, isRemake: true, kills: 0, deaths: 0, assists: 1 }]), today: '2026-09-13' });
-  const [first, remake] = f.$('unreviewed').children;
-  assert.equal(first.querySelector('.home-champ').textContent, 'Qi');
-  assert.equal(first.querySelector('.home-review-meta').textContent, 'Ranked solo/duo · 27:47 · Today');
-  assert.equal(first.querySelector('.home-kda').textContent, '3 / 9 / 8');
-  assert.equal(first.querySelector('.home-review-result').dataset.result, 'loss');
-  assert.equal(remake.querySelector('.home-review-result').textContent, 'Remake');
-  assert.equal(remake.querySelector('.home-review-result').dataset.result, 'remake');
-  assert.equal(remake.querySelector('.home-kda').textContent, '0 / 0 / 1');
-  assert.equal(f.$('home-suggest-review').hidden, false);
-  assert.equal(f.$('home-suggest-review').href, 'review.html?gameId=42');
-  assert.equal(f.$('home-suggest-review-text').textContent, 'Review Qiyana vs Kindred');
-  f.hooks.render(snapshot([]));
-  assert.equal(f.$('home-suggest-review').hidden, true);
+  const remake = { ...pendingMatch, gameId: 41, isRemake: true, kills: 0, deaths: 0, assists: 1 };
+  f.hooks.render({ ...snapshot([pendingMatch, remake]), today: '2026-09-13', activeObjectives: [{ id: 1, title: 'Track the jungler' }] });
+  assert.equal(f.$('home-next-result').textContent, 'Defeat');
+  assert.equal(f.$('home-next-result').dataset.result, 'loss');
+  assert.equal(f.$('home-next-details').textContent, '3 / 9 / 8 · 27:47 · Today');
+  assert.equal(f.$('home-next-focus').hidden, false);
+  assert.equal(f.$('home-next-focus-label').textContent + f.$('home-next-focus-text').textContent, 'Learning objective: Track the jungler');
+  assert.equal(f.rows()[0].sub, 'Remake · 0 / 0 / 1 · 27:47 · Today', 'a single match left is named');
+  assert.equal(f.rows()[0].href, 'review.html?gameId=41');
+
+  f.hooks.render(snapshot([{ ...pendingMatch, win: undefined }]));
+  assert.equal(f.$('home-next-result').hidden, true);
+  assert.equal(f.$('home-next-result').dataset.result, undefined, 'a color never outlives its result');
+  assert.equal(f.$('home-next-focus').hidden, true);
 });
 
-test('latest pending match has a direct review link and safely rendered matchup text', () => {
+test('the lead links straight to its match and renders matchup text safely', () => {
   const f = fixture(), championName = '<img src=x onerror=alert(1)>';
   f.hooks.render(snapshot([{ ...pendingMatch, gameId: '42&other=7', championName }, { ...pendingMatch, gameId: 41 }]));
-  const row = f.$('unreviewed').children[0], open = row.querySelector('.home-review-open');
-  assert.equal(open.tagName, 'A');
-  assert.equal(open.href, 'review.html?gameId=42%26other%3D7');
-  assert.equal(open.getAttribute('aria-label'), `Review ${championName} vs Kindred`);
-  assert.equal(row.querySelector('.vline').textContent, `${championName} vs Kindred`);
-  assert.equal(row.querySelector('.home-review-result').textContent, 'Defeat');
-  assert.equal(row.querySelector('.home-review-skip').dataset.gameId, '42&other=7');
+  assert.equal(f.$('home-next-go').href, 'review.html?gameId=42%26other%3D7');
+  assert.equal(f.$('home-next-h').textContent, `Review ${championName} vs Kindred`);
+  assert.equal(f.$('home-next-skip').getAttribute('aria-label'), `Skip review for ${championName} vs Kindred`);
+  assert.equal(f.$('home-next-skip').dataset.gameId, '42&other=7');
 });
 
-test('skipping the final pending match posts its id and refreshes the count, banner and empty state', async () => {
+test('skipping the last pending match posts its id, and the session takes its place and the focus', async () => {
   let current = snapshot([pendingMatch]);
   const f = fixture(async () => current);
   await f.hooks.loadDashboard();
-  assert.equal(f.$('unreviewed').children.length, 1);
-  assert.equal(f.$('review-queue-footer').hidden, true);
-  const skip = f.$('unreviewed').children[0].querySelector('.home-review-skip');
+  assert.equal(f.$('nextstep').parentElement, f.$('home-session-slot'), 'a later step');
+  const skip = f.$('home-next-skip');
+  assert.equal(skip.hidden, false);
   current = snapshot([]);
   const event = await f.emit('click', skip);
   assert.equal(event.defaultPrevented, true);
   assert.deepEqual(f.writes, [{ command: 'skip_review', args: { payload: { gameId: 42 } } }]);
   assert.deepEqual(f.announced, ['revu:games-changed'], 'the shell sidebar refreshes its review count');
   assert.equal(f.requests.length, 2, 'Skip loads a fresh server snapshot');
-  assert.equal(f.$('review-inbox').hidden, true);
-  assert.equal(f.$('unreviewed-empty').hidden, false);
-  assert.equal(f.$('unreviewed').children.length, 0);
-  assert.equal(f.$('review-queue-footer').hidden, true);
-  assert.equal(f.page.classList.contains('has-pending-review'), false);
+  assert.equal(f.$('home-next').hidden, true);
+  assert.equal(f.$('nextstep').parentElement, f.$('home-lead-slot'));
+  assert.equal(f.$('nextstep-h').textContent, 'Start a session');
+  assert.equal(f.focused(), f.$('nextstep-h'), 'keyboard focus follows the next step');
+  assert.equal(f.$('home-then').hidden, true);
   assert.equal(f.scope.location.href, 'dashboard.html', 'Skip must not also open the match');
   assert.equal(skip.disabled, false);
 });
 
-test('pending reviews preserve active and carried-over session actions and their original block dates', () => {
+test('skipping with more to review moves the next match up and returns focus to Skip', async () => {
+  let current = snapshot([pendingMatch, { ...pendingMatch, gameId: 41, championName: 'Ahri' }]);
+  const f = fixture(async () => current);
+  await f.hooks.loadDashboard();
+  const skip = f.$('home-next-skip');
+  current = snapshot([{ ...pendingMatch, gameId: 41, championName: 'Ahri' }]);
+  await f.emit('click', skip);
+  assert.equal(f.$('home-next-h').textContent, 'Review Ahri vs Kindred');
+  assert.equal(skip.dataset.gameId, '41');
+  assert.equal(f.focused(), skip);
+});
+
+test('an open session leads with its own actions and dates, and the reviews follow it', () => {
   const f = fixture();
   for (const carriedOver of [false, true]) {
     const blockDate = carriedOver ? '2026-09-12' : '2026-09-13';
@@ -168,16 +182,35 @@ test('pending reviews preserve active and carried-over session actions and their
       sessionIntention: 'Check the map before a trade', debriefRating: null,
       carriedOver, blockDate, withCoach: true, stintBlockNumber: 2,
     }));
-    assert.equal(f.$('review-inbox').hidden, false);
+    assert.equal(f.$('home-next').hidden, true);
+    assert.equal(f.$('nextstep').parentElement, f.$('home-lead-slot'));
+    assert.deepEqual(f.rows().map(row => row.title), ['Review Qiyana vs Kindred']);
+    assert.equal(f.$('home-then-h').textContent, carriedOver ? 'After that' : "When you're done playing");
     assert.equal(f.$('nextstep-cta').textContent, 'Finish session');
     assert.equal(f.$('nextstep-cta').dataset.action, 'end_block');
     assert.equal(f.$('nextstep-cta').dataset.blockDate, blockDate);
+    assert.equal(f.$('nextstep-cta').classList.contains('ui-btn-primary'), carriedOver, 'while playing, the next step is a game and not this button');
     assert.equal(f.$('nextstep-k').textContent, `${carriedOver ? 'Previous session' : 'Session in progress'} · Block #2 · With coach`);
-    assert.equal(f.$('nextstep-h').textContent, 'Check the map before a trade');
-    assert.equal(/^Finish your last session\./.test(f.$('nextstep-p').textContent), carriedOver, 'the carried-over copy stays');
+    assert.equal(f.$('nextstep-h').textContent, carriedOver ? 'Finish your last session' : 'Check the map before a trade');
+    assert.equal(f.$('nextstep-p').textContent.includes('Check the map before a trade'), carriedOver, 'the old focus is still named');
   }
   f.hooks.render(snapshot([pendingMatch], 1, { sessionIntention: 'Done', debriefRating: 8 }));
   assert.equal(f.$('nextstep-cta').dataset.action, 'start_block');
   assert.equal(f.$('nextstep-cta').dataset.blockDate, undefined, 'Completing a session removes its old write target');
-  assert.equal(f.$('review-inbox').hidden, false);
+  assert.equal(f.$('home-next').hidden, false, 'the review leads again');
+});
+
+test('a mistake trend joins the plan when it lands and leaves it when a game starts', () => {
+  const f = fixture();
+  const trend = { moments: 4, games: 3, title: 'Track the jungler', href: 'patterns.html?pattern=obj3' };
+  f.hooks.onTrend(trend);
+  f.hooks.render(snapshot([pendingMatch]));
+  assert.deepEqual(f.rows(), [{ title: 'Go over 4 repeated mistakes', sub: 'Track the jungler, across 3 games', href: trend.href, icon: '#home-i-patterns' }]);
+  f.hooks.onTrend(null);
+  assert.deepEqual(f.rows(), []);
+  assert.equal(f.$('home-then').hidden, false, 'the session is still a later step');
+  f.hooks.render(snapshot([]));
+  f.hooks.onTrend(trend);
+  assert.equal(f.$('home-next-h').textContent, 'Go over 4 repeated mistakes');
+  assert.equal(f.$('home-next-go').href, trend.href);
 });
