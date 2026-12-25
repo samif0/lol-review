@@ -47,3 +47,13 @@ test('a frame that cannot take the event is skipped quietly', async () => {
   assert.doesNotThrow(() => shell.emit('vodShareProgress', { gameId: 42, state: 'running', phase: 'preparing', percent: 3 }));
   assert.deepEqual(shell.navigations, []);
 });
+
+test('aiClipsProgress reaches only the VOD player frame', async () => {
+  for (const page of ['vodplayer.html', 'review.html', 'settings.html']) {
+    const shell = await shellFor(page);
+    shell.emit('aiClipsProgress', { gameId: 42 });
+    assert.deepEqual(shell.navigations, [], page);
+    assert.deepEqual(shell.events.map(event => [event.type, event.detail]),
+      page === 'vodplayer.html' ? [['revu:ai-clips-progress', { gameId: 42 }]] : [], page);
+  }
+});
