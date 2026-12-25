@@ -73,6 +73,9 @@ public interface IConfigService
     /// <summary>When true, the VOD player offers the on-demand "Auto-clip objectives" button.</summary>
     bool AutoClipObjectivesEnabled { get; }
 
+    /// <summary>When true, an allowed account's new recordings are searched for clips by the AI.</summary>
+    bool AiClipsAutoEnabled { get; }
+
     // ── Derived helpers ─────────────────────────────────────────────
 
     /// <summary>True if onboarding should NOT be shown at startup.</summary>

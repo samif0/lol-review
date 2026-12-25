@@ -1,0 +1,300 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Revu.Core.Data.Repositories;
+using Revu.Core.Models;
+using Revu.Core.Services;
+using Xunit;
+
+namespace Revu.Sidecar.Tests;
+
+/// <summary>AI clip finding end to end in the sidecar, with the server, the video reader and ffmpeg faked.</summary>
+public sealed class AiClipWorkerTests : IAsyncLifetime
+{
+    private const long GameId = 4242;
+
+    private sealed class FakeServer : IAiClipClient
+    {
+        public AiClipAccess Access { get; set; } = new(true, true);
+        public Exception? Error { get; set; }
+        public List<string> Asked { get; } = [];
+
+        public Task<AiClipAccess> GetAccessAsync(string token, CancellationToken ct) => Task.FromResult(Access);
+        public Task<AiClipPlan> PlanAsync(string objective, string details, string role, int durationS, string token, CancellationToken ct)
+        {
+            lock (Asked) Asked.Add(objective);
+            return Error is null ? Task.FromResult(new AiClipPlan(true, false, "counts", 0, 350, 5, "best", 5)) : throw Error;
+        }
+        public Task<IReadOnlyList<double>> ScanAsync(AiClipGoal goal, IReadOnlyList<AiClipFrame> frames, IReadOnlyList<AiClipEvent> events,
+            string token, CancellationToken ct) => Task.FromResult<IReadOnlyList<double>>([100, 200]);
+        public Task<AiClipVerdict> LookAsync(AiClipGoal goal, double at, IReadOnlyList<AiClipFrame> frames, string token, CancellationToken ct) =>
+            Task.FromResult(new AiClipVerdict(true, 90, at));
+    }
+
+    private sealed class FakeFrames : IAiClipFrameReader
+    {
+        public Func<CancellationToken, Task>? OnRead { get; set; }
+        public int Reads;
+        public async Task<IReadOnlyList<AiClipFrame>> ReadAsync(string videoPath, double startS, double endS, int everyS, int width, int height, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Reads);
+            if (OnRead is not null) await OnRead(ct);
+            return [new(startS + 1, [1])];
+        }
+    }
+
+    private sealed class FakeClips : IClipService
+    {
+        public List<(int Start, int End)> Cuts { get; } = [];
+        public Task<string?> FindFfmpegAsync() => Task.FromResult<string?>("ffmpeg");
+        public Task<string?> ExtractClipAsync(string vodPath, int startS, int endS, string champion, string? outputFolder = null, CancellationToken ct = default)
+        {
+            Cuts.Add((startS, endS));
+            return Task.FromResult<string?>(Path.Combine(Path.GetTempPath(), $"clip_{startS}_{endS}.mp4"));
+        }
+        public Task EnforceFolderSizeLimitAsync(string folder, long maxSizeBytes, string? justWritten = null, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private readonly SidecarWriteScope _scope = new();
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "Revu.Sidecar.Tests", "ai-clips-" + Guid.NewGuid().ToString("N"));
+    private readonly SidecarBackgroundWork _work = new(NullLogger<SidecarBackgroundWork>.Instance);
+    private readonly FakeServer _server = new();
+    private readonly FakeFrames _frames = new();
+    private readonly FakeClips _clips = new();
+    private readonly AiClipStore _store;
+    private AiClipWorker _worker = null!;
+    private long _objectiveId;
+    private volatile bool _playing;
+
+    public AiClipWorkerTests()
+    {
+        Directory.CreateDirectory(_root);
+        _store = new AiClipStore(Path.Combine(_root, "ai-clips.json"), NullLogger<AiClipStore>.Instance);
+    }
+
+    public async Task InitializeAsync()
+    {
+        await _scope.InitializeAsync();
+        await _scope.SeedGameAsync(gameId: GameId, durationSeconds: 1800);
+        var video = Path.Combine(_root, "game.mp4");
+        await File.WriteAllTextAsync(video, "not really a video");
+        await _scope.Vod.LinkVodAsync(GameId, video, fileSize: 10, durationSeconds: 1800);
+        _objectiveId = await _scope.Objectives.CreateWithPhasesAsync("Trade when they miss", "", "primary", "", "",
+            practicePre: false, practiceIn: true, practicePost: false);
+        _scope.Config.Current.ClipsFolder = _root;
+        _scope.Config.Current.RiotSessionToken = "session-token";
+        _scope.Config.Current.RiotSessionExpiresAt = DateTimeOffset.UtcNow.AddDays(7).ToUnixTimeSeconds();
+        _worker = NewWorker();
+    }
+
+    public async Task DisposeAsync()
+    {
+        await _work.StopAsync(CancellationToken.None);
+        _scope.Dispose();
+        try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
+    }
+
+    private AiClipWorker NewWorker() => new(_store, _server, _frames, new AiClipFinder(_server, NullLogger<AiClipFinder>.Instance),
+        _scope.Games, _scope.Vod, _scope.Objectives, _scope.Evidence, _scope.ReviewDrafts, new GameEventsRepository(_scope.ConnectionFactory),
+        _clips, _scope.Config, () => Task.CompletedTask, () => _playing, new SidecarEventHub(), _work, NullLogger<AiClipWorker>.Instance)
+    {
+        Settle = TimeSpan.Zero,
+        PollEvery = TimeSpan.FromMilliseconds(10),
+    };
+
+    private async Task<AiClipGame> WaitAsync(string status)
+    {
+        for (var i = 0; i < 500; i++)
+        {
+            if (_store.Get(GameId) is { } game && game.Status == status) return game;
+            await Task.Delay(20);
+        }
+        throw new TimeoutException($"Never {status}; last was {_store.Get(GameId)?.Status ?? "nothing"}.");
+    }
+
+    private async Task<AiClipGame> FoundAsync()
+    {
+        _worker.Start();
+        Assert.True((await _worker.FindAsync(GameId, null, CancellationToken.None)).Ok);
+        return await WaitAsync(AiClipStatus.Done);
+    }
+
+    [Fact]
+    public async Task Find_SuggestsMoments_AndCutsNothing()
+    {
+        var game = await FoundAsync();
+
+        Assert.Equal([(100, 85, 110), (200, 185, 210)], game.Clips.Select(c => (c.AtS, c.StartS, c.EndS)));
+        Assert.All(game.Clips, c => Assert.Equal((AiClipState.New, _objectiveId), (c.State, c.ObjectiveId)));
+        Assert.Empty(_clips.Cuts);
+        Assert.Empty(await _scope.Vod.GetBookmarksAsync(GameId));
+    }
+
+    [Fact]
+    public async Task Keep_SavesTheClipOnce_WithThePlayersWords()
+    {
+        var clip = (await FoundAsync()).Clips[0];
+
+        var first = await _worker.KeepAsync(GameId, clip.Id, "  Never stand in W range  ", CancellationToken.None);
+        var second = await _worker.KeepAsync(GameId, clip.Id, "again", CancellationToken.None);
+
+        Assert.True(first.Ok);
+        Assert.Equal(first.BookmarkId, second.BookmarkId);
+        Assert.Equal([(85, 110)], _clips.Cuts);
+        var bookmark = Assert.Single(await _scope.Vod.GetBookmarksAsync(GameId));
+        Assert.Equal("Never stand in W range", bookmark.Note);
+        Assert.Equal(_objectiveId, bookmark.ObjectiveId);
+        Assert.Equal(AiClipState.Kept, _store.Get(GameId)!.Clips[0].State);
+        Assert.False(_worker.Drop(GameId, clip.Id, true).Ok);
+    }
+
+    [Fact]
+    public async Task SearchingAgain_NeverOffersADecidedMomentTwice()
+    {
+        var clip = (await FoundAsync()).Clips[0];
+        Assert.True(_worker.Drop(GameId, clip.Id, true).Ok);
+
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+        var game = await WaitAsync(AiClipStatus.Done);
+
+        Assert.Equal([(100, AiClipState.Dropped), (200, AiClipState.New)], game.Clips.Select(c => (c.AtS, c.State)));
+        Assert.True(_worker.Drop(GameId, clip.Id, false).Ok);
+        Assert.Equal(AiClipState.New, _store.Get(GameId)!.Clips[0].State);
+    }
+
+    [Fact]
+    public async Task SavedRecording_StartsByItself()
+    {
+        _worker.Start();
+        _worker.OnRecordingSaved(GameId);
+
+        Assert.Equal(2, (await WaitAsync(AiClipStatus.Done)).Clips.Count);
+    }
+
+    [Theory]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task SavedRecording_DoesNothing_WhenOffOrNotAllowed(bool setting, bool allowed, bool on)
+    {
+        _scope.Config.Current.AiClipsAutoEnabled = setting;
+        _server.Access = new(allowed, on);
+        _worker.Start();
+        _worker.OnRecordingSaved(GameId);
+        for (var i = 0; i < 100 && _work.HasOutstandingWork; i++) await Task.Delay(10);
+
+        Assert.Null(_store.Get(GameId));
+        Assert.Empty(_server.Asked);
+    }
+
+    [Fact]
+    public async Task ASearchedGame_IsNotSearchedAgainByItself()
+    {
+        await FoundAsync();
+        _worker.OnRecordingSaved(GameId);
+        for (var i = 0; i < 100 && _work.HasOutstandingWork; i++) await Task.Delay(10);
+
+        Assert.Single(_server.Asked);
+    }
+
+    [Fact]
+    public async Task NothingRuns_WhileLeagueIsOpenInAGame()
+    {
+        _playing = true;
+        _worker.Start();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+        await Task.Delay(100);
+
+        Assert.True((await _worker.GetStatusAsync(GameId, CancellationToken.None)).Waiting);
+        Assert.Empty(_server.Asked);
+        Assert.Equal(0, _frames.Reads);
+
+        _playing = false;
+        await WaitAsync(AiClipStatus.Done);
+    }
+
+    [Fact]
+    public async Task AMatchStarting_StopsTheVideoReader_AndItIsReadAgainLater()
+    {
+        var started = new TaskCompletionSource();
+        var stopped = new TaskCompletionSource();
+        _frames.OnRead = async ct =>
+        {
+            if (started.Task.IsCompleted) return;
+            started.SetResult();
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            finally { stopped.SetResult(); }
+        };
+        _worker.Start();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        _playing = true;
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(AiClipStatus.Running, _store.Get(GameId)!.Status);
+        Assert.Equal(1, _frames.Reads);
+
+        _playing = false;
+        Assert.Equal(2, (await WaitAsync(AiClipStatus.Done)).Clips.Count);
+    }
+
+    [Fact]
+    public async Task Cancel_StopsARunningSearch()
+    {
+        var started = new TaskCompletionSource();
+        _frames.OnRead = ct => { started.TrySetResult(); return Task.Delay(Timeout.Infinite, ct); };
+        _worker.Start();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(_worker.Cancel(GameId));
+        for (var i = 0; i < 200 && _work.HasOutstandingWork; i++) await Task.Delay(10);
+
+        Assert.Equal(AiClipStatus.Cancelled, _store.Get(GameId)!.Status);
+        Assert.False(_worker.Cancel(GameId));
+    }
+
+    [Fact]
+    public async Task ServerErrors_AreReportedByName()
+    {
+        _server.Error = new AiClipException(AiClipErrorKind.Quota, "429");
+        _worker.Start();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+
+        Assert.Equal("quota", (await WaitAsync(AiClipStatus.Failed)).Reason);
+    }
+
+    [Theory]
+    [InlineData(1, AiClipStatus.Done)]
+    [InlineData(2, AiClipStatus.Failed)]
+    public async Task AnInterruptedSearch_StartsOverOnlyOnce(int attempts, string expected)
+    {
+        _store.Update(GameId, _ => new AiClipGame(GameId, _objectiveId, "Trade when they miss", AiClipStatus.Running, "", attempts, 0, []));
+        _worker.Start();
+
+        await WaitAsync(expected);
+        Assert.Equal(expected == AiClipStatus.Done ? 1 : 0, _server.Asked.Count);
+    }
+
+    [Fact]
+    public async Task Find_SaysWhyItCannotStart()
+    {
+        await _scope.Objectives.DeleteAsync(_objectiveId);
+        Assert.Equal("no_objective", (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
+        Assert.Equal("not_found", (await _worker.FindAsync(1, null, CancellationToken.None)).Error);
+
+        _scope.Config.Current.RiotSessionToken = "";
+        Assert.Equal("needs_login", (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
+        Assert.False((await _worker.GetStatusAsync(GameId, CancellationToken.None)).Allowed);
+    }
+
+    [Fact]
+    public void AnUnreadableStore_StartsEmpty()
+    {
+        var path = Path.Combine(_root, "broken.json");
+        File.WriteAllText(path, "{ nope");
+        var store = new AiClipStore(path, NullLogger<AiClipStore>.Instance);
+
+        Assert.Empty(store.Snapshot());
+        store.Update(7, _ => new AiClipGame(7, 1, "x", AiClipStatus.Queued, "", 0, 0, []));
+        Assert.NotNull(store.Get(7));
+    }
+}

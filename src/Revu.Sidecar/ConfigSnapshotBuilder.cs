@@ -70,6 +70,7 @@ public sealed class ConfigSnapshotBuilder
             AutoTimelineClippingHintDismissed: cfg.AutoTimelineClippingHintDismissed,
             AutoClipObjectivesEnabled: cfg.AutoClipObjectivesEnabled,
             AutoMatchupNotesEnabled: cfg.AutoMatchupNotesEnabled,
+            AiClipsAutoEnabled: cfg.AiClipsAutoEnabled,
             FirstReviewTutorialStep: cfg.FirstReviewTutorialStep ?? "",
             FirstReviewTutorialCompleted: cfg.FirstReviewTutorialCompleted,
             FirstReviewTutorialDismissed: cfg.FirstReviewTutorialDismissed,
@@ -119,5 +120,6 @@ public sealed record ConfigDto(
     // "loggedIn" | "loggedOut" — drives which account sub-panel the page shows.
     string RiotAuthState,
     bool AutoMatchupNotesEnabled = false,
+    bool AiClipsAutoEnabled = true,
     // Recordings folder size limit in GB; 0 = no limit.
     int RecordingsMaxSizeGb = 0);

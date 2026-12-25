@@ -23,6 +23,7 @@ public static partial class SidecarEndpoints
         MapMedia(app, jsonOptions);
         MapNarration(app, jsonOptions);
         MapVodShare(app, jsonOptions);
+        MapAiClips(app, jsonOptions);
         MapPatterns(app, jsonOptions);
         MapDiagnostics(app, jsonOptions);
         MapRecording(app, jsonOptions);
