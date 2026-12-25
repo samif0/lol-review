@@ -20,8 +20,17 @@ public sealed record AiClipSuggestion(string Id, long ObjectiveId, string Object
     int Confidence, string State = AiClipState.New, long? BookmarkId = null);
 
 /// <summary>The last search of one game, and every suggestion it still holds.</summary>
+/// <param name="ObjectiveId">The objective being searched, or the last one that was.</param>
+/// <param name="Todo">Objectives this search still has to go through, the current one first.</param>
+/// <param name="Searched">Objectives this game has been searched for.</param>
 public sealed record AiClipGame(long GameId, long ObjectiveId, string Objective, string Status, string Reason,
-    int Attempts, long UpdatedAt, IReadOnlyList<AiClipSuggestion> Clips);
+    int Attempts, long UpdatedAt, IReadOnlyList<AiClipSuggestion> Clips,
+    IReadOnlyList<long>? Todo = null, IReadOnlyList<long>? Searched = null)
+{
+    // 4.9.0 searched one objective per game and stored neither list.
+    public IReadOnlyList<long> Remaining() => Todo ?? (AiClipStatus.IsActive(Status) ? [ObjectiveId] : []);
+    public IReadOnlyList<long> Finished() => Searched ?? (Status == AiClipStatus.Done ? [ObjectiveId] : []);
+}
 
 /// <summary>
 /// AI clip suggestions per game, persisted at <c>AppDataPaths.AiClipsPath</c>. Same pattern as

@@ -916,7 +916,6 @@ function setFocusedObjective(objId) {
   // ties to the objective now in focus. populateObjectivePicker() skips whichever picker
   // the user has overridden, so this never clobbers a deliberate pick.
   populateObjectivePicker();
-  _aiClips?.refresh();
 }
 
 // The 1-based ordinal of the marker nearest the current playhead (the one the user
@@ -3769,7 +3768,6 @@ async function boot() {
   _vodShare = createVodShare({ openButton: $('vp-vodshare-open'), row: $('vp-vodshare'), sheet: $('vp-vodshare-sheet'),
     invoke: (command, args) => _core.invoke(command, args), platform, target: window });
   _aiClips = createAiClips({ host: $('vp-ai-clips'), invoke: (command, args) => _core.invoke(command, args),
-    objective: () => (_focusedObjId != null ? { id: Number(_focusedObjId), title: objectiveTitle(_focusedObjId) } : null),
     play: playPassage, onKept: () => reloadBookmarks(), canRecord: () => _narrationOk,
     record: (bookmarkId, button) => { button.dataset.shareBmId = String(bookmarkId); openNarrationFor(button); } });
 

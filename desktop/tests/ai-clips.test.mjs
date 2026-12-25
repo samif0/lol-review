@@ -1,22 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aiClipClock, aiClipProblem, createAiClips } from '../ui/ai-clips.mjs';
+import { aiClipClock, aiClipProblem, aiClipStep, createAiClips } from '../ui/ai-clips.mjs';
 
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
 const clip = (id, atS, state = 'new') => ({ id, atS, startS: atS - 15, endS: atS + 10, objective: 'Trade when they miss', state });
 const status = (over = {}) => ({ allowed: true, on: true, state: 'done', reason: '', waiting: false, progress: 0, clips: [], ...over });
 
-function setup(reply, { canRecord = true, answers = {} } = {}) {
-  const parts = new Map(), calls = [], played = [], kept = [], recorded = [], timers = { live: 0,
-    setInterval() { timers.live++; return 1; }, clearInterval() { timers.live--; } };
+function setup(reply, { canRecord = true, answers = {}, still = false } = {}) {
+  const parts = new Map(), calls = [], played = [], kept = [], recorded = [], timers = { running: new Map(), next: 1,
+    get live() { return this.running.size; },
+    setInterval(fn, ms) { this.running.set(this.next, { fn, ms }); return this.next++; }, clearInterval(id) { this.running.delete(id); } };
   const part = () => {
     const listeners = {}, classes = new Set();
-    return { hidden: false, textContent: '', value: '', disabled: false, style: {}, dataset: {},
+    return { hidden: false, children: [], textContent: '', value: '', disabled: false, style: {}, dataset: {},
       classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)), contains: name => classes.has(name) },
       addEventListener: (type, fn) => { listeners[type] = fn; },
       fire(type) { if (!this.disabled) return listeners[type]?.({}); } };
   };
   const el = name => { if (!parts.has(name)) parts.set(name, part()); return parts.get(name); };
+  el('dots').children = Array.from({ length: 9 }, part);
   const host = Object.assign(part(), { querySelector: selector => el(/data-ai="(.+)"/.exec(selector)[1]) });
   const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   const page = { reply };
@@ -26,7 +28,7 @@ function setup(reply, { canRecord = true, answers = {} } = {}) {
     return answers[command] ?? { ok: true, bookmarkId: 9 };
   };
   const target = new EventTarget();
-  const make = () => createAiClips({ host, invoke, objective: () => ({ id: 7, title: 'Trade when they miss' }), target, storage, timers,
+  const make = () => createAiClips({ host, invoke, target, storage, timers, still,
     play: (start, end) => played.push([start, end]), onKept: async id => { kept.push(id); },
     canRecord: () => canRecord, record: id => recorded.push(id) });
   return { host, el, calls, played, kept, recorded, timers, page, target, panel: make(), writes: () => calls.filter(([c]) => c !== 'get_ai_clips_status') };
@@ -42,25 +44,27 @@ test('the panel stays hidden unless the server allows the account', async () => 
   await f.panel.check(42);
   assert.equal(f.host.hidden, false);
   assert.equal(f.el('find').textContent, 'Find clips');
-  assert.match(f.el('message').textContent, /Trade when they miss/);
+  assert.match(f.el('message').textContent, /your learning objectives/);
   await f.panel.check(0);
   assert.equal(f.host.hidden, true);
 });
 
-test('Find clips asks for the objective in focus and never searches without a click', async () => {
+test('Find clips searches every objective and never searches without a click', async () => {
   const f = setup(status({ state: '' }));
   await f.panel.check(42);
   assert.deepEqual(f.writes(), []);
-  f.page.reply = status({ state: 'running', progress: 0.42 });
+  f.page.reply = status({ state: 'running', progress: 0.42, step: 'watch', stepFromS: 60, stepToS: 410, objective: 'Trade' });
   await f.el('find').fire('click');
-  assert.deepEqual(f.writes(), [['find_ai_clips', { payload: { gameId: 42, objectiveId: 7 } }]]);
-  assert.match(f.el('message').textContent, /42%/);
+  assert.deepEqual(f.writes(), [['find_ai_clips', { payload: { gameId: 42 } }]]);
+  assert.equal(f.el('message').textContent, 'Watching 1:00 to 6:50 for “Trade”');
+  assert.equal(f.el('percent').textContent, '42%');
   assert.equal(f.el('fill').style.width, '42%');
-  assert.deepEqual([f.el('find').hidden, f.el('stop').hidden, f.timers.live], [true, false, 1]);
+  assert.deepEqual([f.el('find').hidden, f.el('stop').hidden, f.el('loader').hidden, f.timers.live], [true, false, false, 2]);
   f.page.reply = status({ state: 'running', waiting: true });
   f.target.dispatchEvent(Object.assign(new Event('revu:ai-clips-progress'), { detail: { gameId: 42 } }));
   await flush();
   assert.match(f.el('message').textContent, /Waiting until you are out of champ select/);
+  assert.deepEqual([f.el('loader').hidden, f.timers.live], [true, 1], 'nothing moves while it waits');
   f.page.reply = status({ clips: [clip('a', 95)] });
   f.target.dispatchEvent(Object.assign(new Event('revu:ai-clips-progress'), { detail: { gameId: 42 } }));
   await flush();
@@ -69,11 +73,39 @@ test('Find clips asks for the objective in focus and never searches without a cl
   assert.deepEqual(f.played, [], 'a finished search never starts the video by itself');
 });
 
+test('the loader changes its word and lights its dots, and stops with the search', async () => {
+  for (const still of [false, true]) {
+    const f = setup(status({ state: 'running', step: 'plan' }), { still });
+    await f.panel.check(42);
+    const { fn } = [...f.timers.running.values()].find(timer => timer.ms < 1000);
+    const lit = () => f.el('dots').children.map(dot => +dot.classList.contains('is-lit')).join('');
+    const words = [f.el('word').textContent], grids = new Set([lit()]);
+    for (let i = 0; i < 24 * 19; i++) {
+      fn();
+      grids.add(lit());
+      if (f.el('word').textContent !== words.at(-1)) words.push(f.el('word').textContent);
+    }
+    assert.ok(words.length >= 18 && new Set(words).size === words.length, 'no word repeats before the list is used up');
+    assert.equal(grids.size === 1, still, 'the dots keep still with reduced motion');
+    await f.panel.check(0);
+    assert.equal(f.timers.live, 0, 'leaving the page stops every timer');
+  }
+});
+
+test('each step is worded', () => {
+  assert.match(aiClipStep({ step: 'plan' }), /^Working out/);
+  assert.equal(aiClipStep({ step: 'pick', stepFromS: 60, stepToS: 410 }), 'Picking out moments from 1:00 to 6:50');
+  assert.equal(aiClipStep({ step: 'look', stepFromS: 473, stepToS: 473 }), 'Taking a closer look at 7:53');
+  assert.equal(aiClipStep({ step: '' }), 'Getting the recording ready');
+});
+
 test('one clip at a time: keeping saves the player\'s words and plays the next', async () => {
   const f = setup(status({ clips: [clip('a', 95), clip('b', 200)] }));
   await f.panel.check(42);
   assert.deepEqual([f.el('count').textContent, f.el('clock').textContent, f.el('find').hidden], ['2 to look at', '1:35', true]);
+  assert.deepEqual([f.el('decide').hidden, f.el('watch-label').textContent, f.el('watch').classList.contains('ui-btn-primary')], [true, 'Watch clip', true]);
   f.el('watch').fire('click');
+  assert.deepEqual([f.el('decide').hidden, f.el('watch-label').textContent, f.el('watch').classList.contains('ui-btn-primary')], [false, 'Watch again', false]);
   f.el('note').value = '  Stay out of W range ';
   f.el('note').fire('input');
   f.page.reply = status({ clips: [clip('a', 95, 'kept'), clip('b', 200)] });
@@ -105,12 +137,37 @@ test('drop can be undone', async () => {
   f.page.reply = status({ clips: [clip('a', 95, 'dropped')] });
   f.el('drop').fire('click');
   await flush();
-  assert.deepEqual([f.el('card').hidden, f.el('undo').hidden, f.el('message').textContent], [true, false, 'Dropped.']);
+  assert.deepEqual([f.el('card').hidden, f.el('undo').hidden, f.el('message').textContent], [true, false, 'Skipped.']);
   f.page.reply = status({ clips: [clip('a', 95)] });
   f.el('undo').fire('click');
   await flush();
   assert.deepEqual(f.writes().map(([, a]) => a.payload.dropped), [true, false]);
   assert.deepEqual([f.el('card').hidden, f.el('undo').hidden], [false, true]);
+});
+
+test('a game searched for one objective offers the others, and new clips never move the one on screen', async () => {
+  const f = setup(status({ more: 2, clips: [clip('b', 200)] }));
+  await f.panel.check(42);
+  assert.deepEqual([f.el('find').hidden, f.el('find').textContent], [false, 'Search 2 more objectives']);
+  f.page.reply = status({ clips: [clip('a', 95), clip('b', 200)] });
+  await f.panel.check(42);
+  assert.deepEqual([f.el('clock').textContent, f.el('count').textContent, f.el('find').hidden], ['3:20', '2 to look at', true]);
+  f.page.reply = status({ state: 'failed', reason: 'quota', clips: [clip('b', 200)] });
+  await f.panel.check(42);
+  assert.match(f.el('message').textContent, /limit is used up/, 'a failure shows beside the clips already found');
+});
+
+test('undo brings back the clip that was skipped, not the next one', async () => {
+  const f = setup(status({ clips: [clip('a', 95), clip('b', 200)] }));
+  await f.panel.check(42);
+  f.page.reply = status({ clips: [clip('a', 95, 'dropped'), clip('b', 200)] });
+  f.el('drop').fire('click');
+  await flush();
+  assert.equal(f.el('clock').textContent, '3:20');
+  f.page.reply = status({ clips: [clip('a', 95), clip('b', 200)] });
+  f.el('undo').fire('click');
+  await flush();
+  assert.equal(f.el('clock').textContent, '1:35');
 });
 
 test('saying it out loud keeps the clip, then opens the narration', async () => {
@@ -126,7 +183,7 @@ test('saying it out loud keeps the clip, then opens the narration', async () => 
 });
 
 test('results and failures are worded', async () => {
-  for (const [over, text] of [[{ reason: 'none' }, /No clear moments/], [{ reason: 'not_visible' }, /can't show this objective/],
+  for (const [over, text] of [[{ reason: 'none' }, /No clear moments/], [{ reason: 'not_visible' }, /can't show these objectives/],
     [{ state: 'failed', reason: 'quota' }, /limit is used up/], [{ clips: [clip('a', 95, 'kept')] }, /been through every clip/]]) {
     const f = setup(status(over));
     await f.panel.check(42);
