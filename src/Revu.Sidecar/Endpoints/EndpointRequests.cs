@@ -171,6 +171,7 @@ internal sealed record SaveConfigBody(
     // ConfigSaveGuards.TryResolveWindowResolution); null/blank = unchanged.
     string? WindowResolution = null,
     bool? AutoMatchupNotesEnabled = null,
+    bool? AiClipsAutoEnabled = null,
     int? RecordingsMaxSizeGb = null);
 
 // POST /api/review/draft/save body — same shape as SaveReviewBody minus the
@@ -340,3 +341,9 @@ internal sealed record UpdateMatchupBody(
 internal sealed record MatchupNotesBody(long Id, string? Prior, string? Observed);
 
 internal sealed record MatchupIdBody(long Id);
+
+// AI clip finding: objectiveId null = the game's main in-game objective.
+internal sealed record AiClipsFindBody(long GameId, long? ObjectiveId = null);
+internal sealed record AiClipsGameBody(long GameId);
+internal sealed record AiClipsKeepBody(long GameId, string? ClipId, string? Note = null);
+internal sealed record AiClipsDropBody(long GameId, string? ClipId, bool Dropped = true);

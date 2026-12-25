@@ -81,6 +81,9 @@ public static class AppDataPaths
     /// <summary>4.2 full-game shares that finished uploading (links, expiry), as <c>{ "version": 1, "shares": [...] }</c>.</summary>
     public static string VodSharesPath => Path.Combine(SidecarHandshakeDirectory, "vod-shares.json");
 
+    /// <summary>Clips the AI suggested per game, and what the player did with each, as <c>{ "version": 1, "games": [...] }</c>.</summary>
+    public static string AiClipsPath => Path.Combine(SidecarHandshakeDirectory, "ai-clips.json");
+
     /// <summary>Temporary share copies of full games while they are prepared and uploaded.</summary>
     public static string VodShareTempDirectory => Path.Combine(SidecarHandshakeDirectory, "ShareTemp");
 

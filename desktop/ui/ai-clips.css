@@ -1,0 +1,17 @@
+/* AI clips (ai-clips.mjs): one suggested moment at a time, at the top of the review column.
+   Tokens only (appearance.css); buttons, fields and the raised card come from kit.css. */
+.vod-review-page .vp-ai{display:grid;gap:10px}
+.vod-review-page .vp-ai[hidden],.vp-ai [hidden]{display:none}
+.vod-review-page .vp-ai .vp-event-heading{margin-bottom:0}
+.vp-ai .vp-ai-count{font:400 12.5px/1.3 var(--f-body);color:var(--t3);font-variant-numeric:tabular-nums}
+.vp-ai .vp-ai-card{display:grid;gap:10px;padding:14px}
+.vp-ai .vp-ai-when{display:flex;align-items:baseline;gap:10px;margin:0;font-size:13.5px;line-height:1.45;color:var(--t2)}
+.vp-ai .vp-ai-clock{flex:none;font:500 13.5px/1.45 var(--f-data);color:var(--t1);font-variant-numeric:tabular-nums}
+.vp-ai .vp-ai-label{font:500 14px/1.4 var(--f-body);color:var(--t1)}
+.vp-ai .vp-ai-note{min-height:72px;padding:8px 10px;font:400 14px/1.5 var(--f-body);resize:vertical}
+.vp-ai .vp-ai-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.vp-ai .vp-ai-record{justify-self:start;font-size:13px}
+.vp-ai .vp-ai-bar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.vp-ai .vp-ai-bar span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent)}
+.vp-ai .vp-ai-message{margin:0;font-size:13px;line-height:1.5;color:var(--t2);font-variant-numeric:tabular-nums}
+.vp-ai .vp-ai-message.is-error{color:var(--error)}

@@ -154,6 +154,8 @@ public sealed class WriteServices : IDisposable
         services.AddHttpClient<IRiotMatchClient, RiotMatchClient>(c => c.Timeout = TimeSpan.FromSeconds(30));
         services.AddHttpClient<IClipUploadService, ClipUploadService>(c => c.Timeout = Timeout.InfiniteTimeSpan);
         services.AddHttpClient<ITranscriptionClient, TranscriptionClient>(c => c.Timeout = Timeout.InfiniteTimeSpan);
+        services.AddHttpClient<IAiClipClient, AiClipClient>(c => c.Timeout = Timeout.InfiniteTimeSpan);
+        services.AddSingleton<IAiClipFrameReader, AiClipFrameReader>();
         // 4.2 full-game sharing: the same typed ClipUploadService speaks the /vod-shares routes,
         // and the share copy encoder caches its probed (ffmpeg, H.264 encoder) pair for the process.
         services.AddTransient<IVodShareClient>(sp => (ClipUploadService)sp.GetRequiredService<IClipUploadService>());
@@ -276,6 +278,9 @@ public sealed class WriteServices : IDisposable
     public IClipRetentionGuard ClipRetention => _provider.GetRequiredService<IClipRetentionGuard>();
     public INarrationMixer NarrationMixer => _provider.GetRequiredService<INarrationMixer>();
     public ITranscriptionClient Transcription => _provider.GetRequiredService<ITranscriptionClient>();
+    // AI clip finding: the proxy's /ai-clips routes and the stills they are sent.
+    public IAiClipClient AiClips => _provider.GetRequiredService<IAiClipClient>();
+    public IAiClipFrameReader AiClipFrames => _provider.GetRequiredService<IAiClipFrameReader>();
     public INarrationTranscriptChunker TranscriptChunker => _provider.GetRequiredService<INarrationTranscriptChunker>();
     // POST /api/backfill/start — enemy-laner + laning@10 + map-state resolution via Match-V5.
     public EnemyLanerBackfillService EnemyLanerBackfill => _provider.GetRequiredService<EnemyLanerBackfillService>();

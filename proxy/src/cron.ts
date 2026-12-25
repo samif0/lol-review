@@ -17,6 +17,7 @@ import { Env } from "./types";
 import { deleteExpiredLoginRequests, deleteExpiredSessions } from "./db";
 import { hlsRunBudget, purgeExpiredClips, purgeTombstones } from "./clip-purge";
 import { settleHlsShares } from "./vod-hls-end";
+import { pruneAiClipUsage } from "./ai-clips";
 import { pruneTranscribeUsage } from "./transcripts";
 import { pruneEmailSendUsage } from "./email-budget";
 import { pruneUploadPartUsage, pruneVodShareUsage } from "./vod-shares";
@@ -48,6 +49,7 @@ export async function runHourly(env: Env): Promise<void> {
   await step("cron.sessions", () => deleteExpiredSessions(env.DB));
   await step("cron.login_requests", () => deleteExpiredLoginRequests(env.DB));
   await step("cron.transcribe_usage", async () => { await pruneTranscribeUsage(env); });
+  await step("cron.ai_clip_usage", () => pruneAiClipUsage(env));
   await step("cron.email_send_usage", async () => { await pruneEmailSendUsage(env); });
   await step("cron.vod_share_usage", async () => { await pruneVodShareUsage(env); });
   await step("cron.upload_part_usage", async () => { await pruneUploadPartUsage(env); });

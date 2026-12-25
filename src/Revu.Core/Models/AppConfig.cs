@@ -107,6 +107,12 @@ public class AppConfig
     public bool AutoClipObjectivesEnabled { get; set; }
 
     /// <summary>
+    /// When true, the AI looks for clips as soon as a match's recording is saved. It only
+    /// matters for an account the server allows to use AI clips; for anyone else nothing runs.
+    /// </summary>
+    public bool AiClipsAutoEnabled { get; set; } = true;
+
+    /// <summary>
     /// First-review tutorial progress. Empty step means it has not been started.
     /// Stored in config so the guided flow survives app restarts and real game waits.
     /// </summary>

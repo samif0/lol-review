@@ -20,6 +20,7 @@ compatibility_date = "2025-01-10"
 #                     .randomBytes(32).toString('base64url'))"`). Unset: no new
 #                     HLS shares and HLS playback answers 503. Rotating it ends
 #                     every token in flight; pages mint a new one (one counted play).
+#   ANTHROPIC_API_KEY: AI clip finding. Unset: it is off for everyone.
 #
 # Non-secret vars can go here:
 [vars]
@@ -106,6 +107,13 @@ VOD_SERVING = "1"
 # site's HLS player (README "HLS shares"). The ops_flags row vod_hls = '0' holds
 # it off without a deploy; deleting the row turns it on within 30 s.
 VOD_HLS = "1"
+# AI clip finding: "1" on, anything else off. It also needs the ANTHROPIC_API_KEY
+# secret, and answers only accounts with an ai_clip_users row (README "AI clip
+# finding"). The ops_flags row ai_clips = '0' holds it off without a deploy. The
+# caps count requests to Anthropic per UTC day, per account and in total.
+AI_CLIPS = "1"
+AI_CLIPS_USER_DAILY_REQUESTS = "100"
+AI_CLIPS_DAILY_REQUESTS = "150"
 
 [[d1_databases]]
 binding = "DB"

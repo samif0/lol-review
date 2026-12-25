@@ -438,6 +438,7 @@ export function makeFakeDb(
           }
           return changes(n);
         }
+        if (sql === "DELETE FROM ai_clip_usage WHERE day < ?1") return changes(0);
         if (sql.startsWith("DELETE FROM transcribe_usage WHERE day < ?1")) {
           let n = 0;
           for (const key of [...usage.keys()]) {

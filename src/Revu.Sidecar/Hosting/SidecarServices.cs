@@ -80,7 +80,11 @@ public static class SidecarServices
             sp.GetRequiredService<WriteServices>().RecordingLinks,
             sp.GetRequiredService<WriteServices>().BackupGuard.EnsureBackedUpAsync,
             sp.GetRequiredService<ILogger<RecordingRegistrationService>>(),
-            gameId => sp.GetRequiredService<SidecarEventHub>().Publish("vodLinked", new { gameId })));
+            gameId =>
+            {
+                sp.GetRequiredService<SidecarEventHub>().Publish("vodLinked", new { gameId });
+                sp.GetRequiredService<AiClipWorker>().OnRecordingSaved(gameId);
+            }));
         services.AddSingleton(sp =>
         {
             var w = sp.GetRequiredService<WriteServices>();
@@ -128,6 +132,20 @@ public static class SidecarServices
                 w.TranscriptChunker, w.NarrationMixer, w.ClipUpload, w.BackupGuard.EnsureBackedUpAsync,
                 sp.GetRequiredService<SidecarEventHub>(), sp.GetRequiredService<SidecarBackgroundWork>(),
                 sp.GetRequiredService<ILogger<NarrationTranscriptionWorker>>());
+        });
+
+        // AI clip finding: started by NarrationStartup only when not isolated.
+        services.AddSingleton(sp => new AiClipStore(AppDataPaths.AiClipsPath, sp.GetRequiredService<ILogger<AiClipStore>>()));
+        services.AddSingleton(sp =>
+        {
+            var w = sp.GetRequiredService<WriteServices>();
+            var live = sp.GetRequiredService<LcuLiveState>();
+            return new AiClipWorker(sp.GetRequiredService<AiClipStore>(), w.AiClips, w.AiClipFrames,
+                new AiClipFinder(w.AiClips, sp.GetRequiredService<ILogger<AiClipFinder>>()),
+                w.Games, w.Vod, w.Objectives, w.Evidence, w.ReviewDrafts, sp.GetRequiredService<IGameEventsRepository>(),
+                w.Clips, w.Config, w.BackupGuard.EnsureBackedUpAsync, () => live.IsGameInProgress || live.IsInChampSelect,
+                sp.GetRequiredService<SidecarEventHub>(), sp.GetRequiredService<SidecarBackgroundWork>(),
+                sp.GetRequiredService<ILogger<AiClipWorker>>());
         });
 
         // LCU detection and desktop event delivery.

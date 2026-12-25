@@ -25,6 +25,7 @@ import { buildThread, renderThread, moveNow } from './vod-thread.mjs';
 import { takeawayText } from './journal-takeaway.mjs';
 import { SPEED_UP_HELD, speedUpHoldsRecording } from './recording-optimize.mjs';
 import { createVodShare } from './vod-share.mjs';
+import { createAiClips } from './ai-clips.mjs';
 import { platform } from './platform/index.mjs';
 import { APP_NAME, SITE_HOST } from './brand.mjs';
 
@@ -52,6 +53,8 @@ let _vodReadVersion = 0;
 let _narrationOk = false;   // host can save narration takes (not in isolated previews)
 let _studio = null;         // the open narration studio, if any
 let _vodShare = null;       // "Share full game" action, row and sheet (vod-share.mjs)
+let _aiClips = null;        // AI clip suggestions (ai-clips.mjs)
+let _stopPassage = null;    // ends the stretch playPassage() is playing
 // ── Objective-framed viewer state ────────────────────────────────────────────
 // The VOD page opens framed on ONE objective at a time (the default, not a mode).
 // _focusedObjId is the currently-framed objective id; its events/moments are loud,
@@ -670,6 +673,7 @@ function render(data, core) {
     }
     // A live link stays visible (and stoppable) even when the recording is gone.
     _vodShare?.check(core ? data : null);
+    _aiClips?.check(0);
     restoreMatchView();
     return;
   }
@@ -711,6 +715,7 @@ function render(data, core) {
   applyClipDeepLink();
   // Never awaited: the share status reads the proxy, and the player never waits on it.
   _vodShare?.check(core ? data : null);
+  _aiClips?.check(core ? Number(data.gameId || _gameId) : 0);
   // Drafts and controls are usable before a recording finishes loading. Restore
   // them now; metadata only applies the pending media position afterwards.
   restoreMatchView();
@@ -911,6 +916,7 @@ function setFocusedObjective(objId) {
   // ties to the objective now in focus. populateObjectivePicker() skips whichever picker
   // the user has overridden, so this never clobbers a deliberate pick.
   populateObjectivePicker();
+  _aiClips?.refresh();
 }
 
 // The 1-based ordinal of the marker nearest the current playhead (the one the user
@@ -2092,6 +2098,27 @@ function wireLiveTime() {
 // seekTo delegates to the transport core (kept as a thin local alias because the
 // timeline jump/seek-bar code below calls it). The core clamps to >= 0.
 function seekTo(seconds) { if (_T) _T.seekTo(seconds); }
+
+// Play one stretch of the recording and pause at its end. Seeking away lets it play on.
+function playPassage(start, end) {
+  const v = video();
+  if (!v || !_T) return;
+  _stopPassage?.();
+  _selectedReviewEvent = '';
+  highlightReviewEvent();
+  let arrived = false;
+  const tick = () => {
+    const t = _T.currentTime;
+    if (t >= start - 1 && t < end) { arrived = true; return; }
+    if (!arrived) return;
+    _stopPassage();
+    if (t >= end && t < end + 2) _T.pause();
+  };
+  _stopPassage = () => { v.removeEventListener('timeupdate', tick); _stopPassage = null; };
+  v.addEventListener('timeupdate', tick);
+  seekTo(start);
+  if (v.paused) v.play()?.catch?.(() => {});
+}
 
 document.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-action]');
@@ -3741,6 +3768,10 @@ async function boot() {
   _T.attachVideo({ clickToToggle: true, stopProp: false });
   _vodShare = createVodShare({ openButton: $('vp-vodshare-open'), row: $('vp-vodshare'), sheet: $('vp-vodshare-sheet'),
     invoke: (command, args) => _core.invoke(command, args), platform, target: window });
+  _aiClips = createAiClips({ host: $('vp-ai-clips'), invoke: (command, args) => _core.invoke(command, args),
+    objective: () => (_focusedObjId != null ? { id: Number(_focusedObjId), title: objectiveTitle(_focusedObjId) } : null),
+    play: playPassage, onKept: () => reloadBookmarks(), canRecord: () => _narrationOk,
+    record: (bookmarkId, button) => { button.dataset.shareBmId = String(bookmarkId); openNarrationFor(button); } });
 
   wireSeekBar();
   wireTabs();

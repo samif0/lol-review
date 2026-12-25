@@ -86,6 +86,7 @@ public sealed class ConfigService : IConfigService
     public bool AutoTimelineClippingEnabled => GetCached().AutoTimelineClippingEnabled;
     public bool AutoTimelineClippingHintDismissed => GetCached().AutoTimelineClippingHintDismissed;
     public bool AutoClipObjectivesEnabled => GetCached().AutoClipObjectivesEnabled;
+    public bool AiClipsAutoEnabled => GetCached().AiClipsAutoEnabled;
 
 
     public bool HasValidRiotSession =>

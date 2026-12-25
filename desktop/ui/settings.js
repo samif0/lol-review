@@ -34,7 +34,7 @@ const NUM_FIELDS = ['clipsMaxSizeMb', 'recordingsMaxSizeGb'];
 const TOGGLE_FIELDS = [
   'backupEnabled', 'tiltFixMode', 'requireReviewNotes',
   'autoTimelineClippingEnabled', 'minimizeDuringGame',
-  'autoClipObjectivesEnabled', 'autoMatchupNotesEnabled',
+  'autoClipObjectivesEnabled', 'autoMatchupNotesEnabled', 'aiClipsAutoEnabled',
 ];
 // Browse buttons ↔ the text field they fill.
 const PICK_TARGETS = { pick_clips: 'clipsFolder', pick_backup: 'backupFolder' };
@@ -99,6 +99,15 @@ function syncRecoveryControls() {
   else if (_recovering) text = 'Recovering recent matches from League…';
   else if (_recoveryResult) { text = _recoveryResult.text; tone = _recoveryResult.tone; }
   setStatusEl($('recovery-status'), text, tone, false);
+}
+
+// Only accounts the server allows see the AI clips switch.
+async function loadAiClipsAccess() {
+  try {
+    const invoke = await getInvoke();
+    const access = invoke && await invoke('get_ai_clips_status', { gameId: 0 });
+    if ($('ai-clips-row')) $('ai-clips-row').hidden = access?.allowed !== true;
+  } catch { /* the switch stays hidden */ }
 }
 
 async function loadRecoveryAccess() {
@@ -797,7 +806,7 @@ function boot() {
       }
     }).observe($(id), { childList: true, characterData: true, subtree: true });
   }
-  loadConfig(); loadAppVersion(); loadRecoveryAccess();
+  loadConfig(); loadAppVersion(); loadRecoveryAccess(); loadAiClipsAccess();
   try { initializeAppearanceSettings(); } catch (err) { console.warn('[settings] appearance unavailable:', err); }
   try { initializeAudioSettings(); } catch (err) { console.warn('[settings] audio devices unavailable:', err); }
   // Speed up sits outside the save groups: each row acts at once, so it never marks the page unsaved.

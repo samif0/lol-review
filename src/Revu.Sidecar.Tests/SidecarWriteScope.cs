@@ -217,6 +217,7 @@ public sealed class TestConfigService : IConfigService
     public bool AutoTimelineClippingEnabled => Current.AutoTimelineClippingEnabled;
     public bool AutoTimelineClippingHintDismissed => Current.AutoTimelineClippingHintDismissed;
     public bool AutoClipObjectivesEnabled => Current.AutoClipObjectivesEnabled;
+    public bool AiClipsAutoEnabled => Current.AiClipsAutoEnabled;
 
     public bool HasValidRiotSession =>
         !string.IsNullOrWhiteSpace(RiotSessionToken)

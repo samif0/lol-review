@@ -38,8 +38,8 @@ describe("migrations 0006 and 0007", () => {
     return raw;
   }
 
-  it("0007 is the last migration", () => {
-    expect(migrationFiles().slice(-2)).toEqual(["0006_vod_shares.sql", "0007_vod_hls.sql"]);
+  it("0008 is the last migration", () => {
+    expect(migrationFiles().slice(-3)).toEqual(["0006_vod_shares.sql", "0007_vod_hls.sql", "0008_ai_clips.sql"]);
   });
 
   it("0006 applies on top of 0001 to 0005 and turns existing rows into kind 'clip'", () => {

@@ -753,3 +753,44 @@ accept `Secure` (and `__Host-`) cookies on `http://localhost`.
 - `identities` has no `UNIQUE(user_id, provider)`, so several Riot accounts can
   link to one user; only email is limited to one per user (a droppable partial
   index).
+
+## AI clip finding
+
+`src/ai-clips.ts`. The desktop sends still frames of the player's own recording,
+and Anthropic's API answers which moments match a learning objective. The model,
+prompts and output limits are fixed in the Worker. Frames, prompts and answers
+are never stored or logged; D1 keeps only daily counts (`ai_clip_usage`), pruned
+after 7 days.
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/ai-clips/status` | owner | `allowed`, `on`; allowlisted accounts also get `requests_today`, `requests_limit` |
+| POST | `/ai-clips/plan` | allowlisted owner | JSON: objective text, role, game length. Returns what counts and which part of the game to search |
+| POST | `/ai-clips/scan` | allowlisted owner | `text/plain`: a JSON header line, then up to 70 base64 JPEG lines |
+| POST | `/ai-clips/look` | allowlisted owner | Same body, up to 12 frames around one moment |
+
+Errors: 403 `not_allowed`, 422 `no_answer`, 429 `ai_clips_quota` (daily cap) or
+`rate_limited` (20 per minute), 503 `ai_clips_busy` (try again) or
+`ai_clips_unavailable` (off, no key, or Anthropic refused the key or credits).
+
+It runs only for accounts with an `ai_clip_users` row, added by hand. It is off
+unless `AI_CLIPS = "1"` and the `ANTHROPIC_API_KEY` secret is set, and
+`ops_flags` `ai_clips = '0'` stops it within 30 seconds with no deploy.
+Requests carry several MB of frames, so it needs Workers Paid.
+
+### Migration 0008 and deploy order
+
+```sh
+cd proxy
+npx wrangler d1 migrations apply revu-db --remote   # 0008, before the Worker
+npx wrangler secret put ANTHROPIC_API_KEY
+npm run deploy                                      # guarded, see Deploy above
+
+# Allow an account (manual, by the operator only):
+npx wrangler d1 execute revu-db --remote --command \
+  "INSERT OR IGNORE INTO ai_clip_users (user_id, added_at) SELECT id, unixepoch() FROM users WHERE email = '<email>'"
+
+# Stop it without a deploy:
+npx wrangler d1 execute revu-db --remote --command \
+  "INSERT OR REPLACE INTO ops_flags (name, value) VALUES ('ai_clips', '0')"
+```

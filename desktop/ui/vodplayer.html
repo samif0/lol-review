@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="./vod-cinema.css">
 <link rel="stylesheet" href="./vod-composer.css">
 <link rel="stylesheet" href="./vod-narration.css">
+<link rel="stylesheet" href="./ai-clips.css">
 <link rel="stylesheet" href="./vod-share.css">
 <link rel="stylesheet" href="./appearance.css?v=appearance-20261012">
 </head>
@@ -328,6 +329,29 @@
               <div class="vp-objbar" id="vp-objbar" aria-label="Learning objectives" hidden></div>
             </div>
           </details>
+
+          <!-- AI clips (ai-clips.mjs): shown only to accounts the server allows. -->
+          <section class="vp-ai" id="vp-ai-clips" aria-labelledby="vp-ai-title" hidden>
+            <div class="vp-event-heading"><h3 id="vp-ai-title">AI clips</h3><span class="vp-ai-count" data-ai="count"></span></div>
+            <div class="vp-ai-card ui-raised" data-ai="card" hidden>
+              <p class="vp-ai-when"><span class="vp-ai-clock" data-ai="clock"></span><span data-ai="objective"></span></p>
+              <label class="vp-ai-label" for="vp-ai-note">What's the lesson?</label>
+              <textarea class="vp-ai-note ui-field" id="vp-ai-note" data-ai="note" rows="3" maxlength="2000"></textarea>
+              <div class="vp-ai-actions">
+                <button class="ui-btn ui-btn-primary" type="button" data-ai="keep">Keep</button>
+                <button class="ui-btn ui-btn-quiet" type="button" data-ai="watch">Watch</button>
+                <button class="ui-btn ui-btn-ghost" type="button" data-ai="drop">Drop</button>
+              </div>
+              <button class="vp-ai-record ui-link" type="button" data-ai="record" hidden>Keep and say it out loud</button>
+            </div>
+            <div class="vp-ai-bar" data-ai="bar" aria-hidden="true" hidden><span data-ai="fill"></span></div>
+            <p class="vp-ai-message" data-ai="message" role="status" hidden></p>
+            <div class="vp-ai-actions">
+              <button class="ui-btn ui-btn-quiet" type="button" data-ai="find">Find clips</button>
+              <button class="ui-btn ui-btn-ghost" type="button" data-ai="stop" hidden>Stop</button>
+              <button class="ui-btn ui-btn-ghost" type="button" data-ai="undo" hidden>Undo</button>
+            </div>
+          </section>
 
           <section class="vp-review-focus" data-theme-hide="journal" aria-labelledby="vp-event-heading-title">
             <div class="vp-event-heading" data-theme-hide="journal">

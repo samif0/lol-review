@@ -39,6 +39,7 @@ public static class NarrationStartup
                 // 4.2: no full-game share can be running yet, so every leftover share copy goes.
                 ClearVodShareTemp(AppDataPaths.VodShareTempDirectory, log);
                 services.GetRequiredService<VodShareWorker>().Start();
+                services.GetRequiredService<AiClipWorker>().Start();
                 await OnSignedInAsync(services, log);
             }))
         {
