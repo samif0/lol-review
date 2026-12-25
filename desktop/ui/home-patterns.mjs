@@ -2,42 +2,39 @@ import { readSnapshot as defaultRead } from './data.mjs';
 import { getListen as defaultGetListen } from './platform/index.mjs';
 import { nudgeLiveChange } from './shell-patterns.mjs';
 
-// Home's "Review 4 repeated mistakes" pill: a mistake trend ready for a back-to-back
+// Home's "Go over 4 repeated mistakes" step: a mistake trend ready for a back-to-back
 // review. It reads get_pattern_nudge, like the Patterns count in the sidebar. The
 // sidecar keeps it quiet until four watchable moments repeat across three games, for 48
 // hours after any review and during champ select or a game. Home can stay open through
 // champ select (the shell leaves it in place while the composer has text), so a lobby or
-// game starting hides the pill at once and its end asks again. A failed check shows
+// game starting drops the step at once and its end asks again. A failed check shows
 // nothing. No toasts and no notifications.
 
-/** Paints the pill from a get_pattern_nudge reply; anything but a clear "ready" hides it. */
-export function renderPatternPill(doc, reply) {
-  const pill = doc?.getElementById?.('home-suggest-patterns');
-  if (!pill) return;
+/** The trend in a get_pattern_nudge reply as {moments, games, title, href}; null unless it is clearly ready. */
+export function readyTrend(reply) {
   const moments = Math.trunc(Number(reply?.momentCount) || 0);
-  const ready = reply?.notify === true && !String(reply?.errorText || '').trim() && moments > 0 && !!reply?.patternKey;
-  pill.hidden = !ready;
-  if (!ready) return;
-  pill.href = `patterns.html?pattern=${encodeURIComponent(reply.patternKey)}`;
-  const text = doc.getElementById('home-suggest-patterns-text');
-  if (text) text.textContent = `Review ${moments} repeated mistakes`;
-  const games = Math.trunc(Number(reply.gameCount) || 0);
-  pill.title = [String(reply.title || '').trim(), games > 0 ? `across ${games} games` : ''].filter(Boolean).join(', ');
+  if (reply?.notify !== true || String(reply?.errorText || '').trim() || moments <= 0 || !reply?.patternKey) return null;
+  return {
+    moments,
+    games: Math.max(0, Math.trunc(Number(reply.gameCount) || 0)),
+    title: String(reply.title || '').trim(),
+    href: `patterns.html?pattern=${encodeURIComponent(reply.patternKey)}`,
+  };
 }
 
-/** Reads the nudge now and follows champ select and games. Returns its hooks for tests. */
-export function mountPatternPill(doc = globalThis.document, { read = defaultRead, getListen = defaultGetListen } = {}) {
+/** Reads the nudge now, follows champ select and games, and hands onChange each trend (or null). */
+export function watchPatternTrend(onChange, { read = defaultRead, getListen = defaultGetListen } = {}) {
   let asked = 0;
   async function refresh() {
     const mine = ++asked;
     let reply = null;
     try { reply = await read('get_pattern_nudge', 'sample-pattern-nudge.json'); } catch (_) { reply = null; }
-    // A lobby that began while this read was in flight keeps the pill hidden.
-    if (mine === asked) renderPatternPill(doc, reply);
+    // A lobby that began while this read was in flight keeps the step away.
+    if (mine === asked) onChange(readyTrend(reply));
   }
   function onLive(message) {
     const change = nudgeLiveChange(message);
-    if (change === 'hide') { asked += 1; renderPatternPill(doc, null); }
+    if (change === 'hide') { asked += 1; onChange(null); }
     else if (change === 'ask') void refresh();
   }
   async function follow() {
@@ -46,6 +43,6 @@ export function mountPatternPill(doc = globalThis.document, { read = defaultRead
     if (!listen) return;
     try { await listen('lcu-event', event => onLive(event?.payload)); } catch (_) { /* the next visit to Home asks again */ }
   }
-  const ready = Promise.all([refresh(), follow()]);
-  return { refresh, onLive, ready };
+  const first = refresh();
+  return { refresh, onLive, first, ready: Promise.all([first, follow()]) };
 }

@@ -1,11 +1,13 @@
-/* Home, calm: a greeting, one composer, a few suggestions, then quiet lists. Tokens only
+/* Home: one next step, what follows it, then the last 30 days. The next step is the
+   loudest thing on the page; everything under it is a quiet row. Tokens only
    (appearance.css); the shared components are in kit.css. Several legacy classes stay on
-   purpose because tests and the smoke run look for them (.intent-input, .intent-coach,
-   .cta, .home-review-*, .vline, .vsmall), so the rules below restyle them. */
+   purpose because tests, the smoke run and missed-games.mjs look for them (.intent-input,
+   .intent-coach, .cta, .home-review-*, .vline, .vsmall), so the rules below restyle them. */
 
-/* Column */
-html.framed body .shell.home-page{max-width:816px;padding:64px 48px 48px}
+/* Column. Until the first render the steps are unknown, so nothing guesses at them. */
+html.framed body .shell.home-page{max-width:776px;padding:34px 48px 24px}
 .home-page{text-align:left}
+.home-page.is-loading :is(.home-lead-slot,.home-status){visibility:hidden}
 
 /* Aura: one soft light field behind the greeting. The daypart tokens move it; the
    mask fades it out before the box ends, so a low evening or night sun has no edge. */
@@ -19,53 +21,81 @@ html.framed body .shell.home-page{max-width:816px;padding:64px 48px 48px}
       var(--aura-wide) 0%,color-mix(in srgb,var(--aura-wide) 70%,transparent) 30%,color-mix(in srgb,var(--aura-wide) 34%,transparent) 58%,
       color-mix(in srgb,var(--aura-wide) 10%,transparent) 80%,transparent 100%)}
 
-/* Greeting */
-.home-header{text-align:center}
-.home-greet{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 14px}
-.home-mark{flex:none;width:32px;height:27px;color:var(--t1)}
-.home-intro{margin:10px 0 0;font-size:14.5px;line-height:1.5;color:var(--t3)}
-.home-account{margin:10px 0 0;font-size:14px}
+/* Greeting: small on purpose, so the next step is what you read first. */
+.home-greet{margin:0;font:500 15px/1.4 var(--f-body);color:var(--t1)}
+.home-status{margin:1px 0 0;font-size:13.5px;line-height:1.5;color:var(--t3)}
+.home-status b{font-weight:400}
+.home-account{margin:6px 0 0;font-size:14px}
+
+/* The next step: the one raised surface. Aura lights it through the composer tokens. */
+.home-lead-slot{margin-top:22px}
+.home-card{padding:24px 26px 24px;border:var(--composer-border);border-radius:var(--r-lg);
+  background:radial-gradient(80% 110% at 50% 0%,var(--composer-sky),transparent 72%),var(--composer-bg);
+  box-shadow:var(--composer-shadow)!important}
+.home-kicker{margin:0;font-size:13px;line-height:1.4;color:var(--t3)}
+.home-page .home-lead-h{margin:6px 0 0;font-size:32px;line-height:1.16;overflow-wrap:anywhere}
+.home-lead-h:focus{outline:none}
+.home-lead-h:focus-visible{outline:2px solid var(--focus);outline-offset:4px;border-radius:4px}
+.home-lead-meta{margin:10px 0 0;font:400 14px/1.5 var(--f-num);font-variant-numeric:tabular-nums;color:var(--t2)}
+.home-lead-meta .home-review-result:not([hidden]) + span:not(:empty)::before{content:' \00B7  '}
+.home-lead-focus{display:flex;align-items:flex-start;gap:8px;margin:8px 0 0;font-size:14px;line-height:1.5;color:var(--t2)}
+.home-lead-focus svg{flex:none;margin-top:3px;fill:none;stroke:var(--t3);stroke-width:1.8}
+.home-lead-focus-k{color:var(--t3)}
+.home-lead-p{max-width:68ch;margin:10px 0 0;font-size:14px;line-height:1.55;color:var(--t2);text-wrap:pretty}
+.home-lead-p:empty{display:none}
+.home-lead-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:22px}
+.home-card .ui-btn-primary{height:38px;padding:0 18px}
+
+/* What follows: quiet rows in order, each opening the page where it happens. */
+.home-then{margin-top:30px}
+.home-then > .ui-h{margin-bottom:6px}
+.home-steps{display:flex;flex-direction:column;gap:1px;margin:0;padding:0;list-style:none}
+.home-step{min-height:56px;color:var(--t2)}
+.home-step-i{flex:none;fill:none;stroke:var(--t3);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.home-step-text{flex:1;min-width:0}
+.home-step-t,.home-step-s{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.home-step-t{font:500 14px/1.35 var(--f-body);color:var(--t1)}
+.home-step-s{margin-top:2px;font:400 12.5px/1.4 var(--f-body);color:var(--t3)}
+.home-step-s:empty{display:none}
+.home-step-go{flex:none;font-size:13px;color:var(--t3)}
+.home-step:hover .home-step-go{color:var(--t1)}
+.home-chev{flex:none;fill:none;stroke:var(--t3);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 
 /* Journal: the last takeaway as a pull-quote, in the player's own voice. */
-:root[data-theme="journal"] .home-last{margin:30px 0 0;text-align:center}
+:root[data-theme="journal"] .home-last{margin:40px 0 0}
 :root[data-theme="journal"] .home-last-cap{font-size:13px;line-height:1.5;color:var(--t3)}
 :root[data-theme="journal"] .home-last-link{color:var(--t2);font-weight:500;text-decoration:underline;
   text-decoration-color:var(--line-strong);text-underline-offset:3px}
 :root[data-theme="journal"] .home-last-link:hover{color:var(--t1)}
-:root[data-theme="journal"] .home-last-quote{max-width:640px;margin:8px auto 0;font-size:26px;line-height:1.3;
+:root[data-theme="journal"] .home-last-quote{max-width:640px;margin:6px 0 0;font-size:24px;line-height:1.3;
   font-style:italic;text-wrap:balance;overflow-wrap:anywhere}
 :root[data-theme="journal"] .home-last-quote::before{content:'\201C'}
 :root[data-theme="journal"] .home-last-quote::after{content:'\201D'}
-:root[data-theme="journal"] .home-check{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;margin-top:14px}
+:root[data-theme="journal"] .home-check{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:12px}
 :root[data-theme="journal"] .home-check-q{margin-right:6px;font-size:13px;color:var(--t3)}
 :root[data-theme="journal"] .home-ans{height:28px;padding:0 12px;font-weight:500}
 :root[data-theme="journal"] .home-ans svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 :root[data-theme="journal"] .home-ans[aria-pressed="true"] svg{color:var(--ok)}
 :root[data-theme="journal"] .home-last-empty{margin:0;font-size:14px;line-height:1.5;color:var(--t3)}
 
-/* Composer: the one raised surface. Aura lights it through the composer tokens. */
-.home-composer{position:relative;margin-top:30px;padding:16px 16px 12px;text-align:left;
-  border:var(--composer-border);border-radius:var(--r-lg);
-  background:radial-gradient(80% 110% at 50% 0%,var(--composer-sky),transparent 72%),var(--composer-bg);
-  box-shadow:var(--composer-shadow)!important}
-.home-composer:has(.home-composer-input:focus-visible){border-color:var(--focus);
-  box-shadow:var(--composer-shadow),0 0 0 3px color-mix(in srgb,var(--focus) 25%,transparent)!important}
-.home-composer .ui-field.home-composer-input{display:block;width:100%;min-height:52px;padding:2px 4px 12px;border:0;border-radius:0;
-  background:transparent;color:var(--t1);font:400 15.5px/1.5 var(--f-body)}
-.home-composer .ui-field.home-composer-input:focus{border:0;box-shadow:none!important}
-/* Transparent, so the composer's border and halo are the ring; forced colors turn it visible. */
-.home-composer .home-composer-input:focus-visible{outline:2px solid transparent!important;outline-offset:-2px}
-.home-composer-k{margin:0 0 6px;font-size:13px;line-height:1.4;color:var(--t3)}
-.home-focus{margin:0;font:500 17px/1.4 var(--f-body);color:var(--t1);overflow-wrap:anywhere}
-.home-focus-p{margin:4px 0 14px;font-size:13.5px;line-height:1.5;color:var(--t3)}
-.home-composer:not(.is-active) :is(.home-composer-k,.home-composer-now),
+/* The session composer: the next step itself, or a later one that opens in place. */
+.home-composer.is-lead .home-step,
+.home-composer:not(.is-lead) .home-composer-head,
+.home-composer:not(.is-lead,.is-open) .home-composer-body,
 .home-composer.is-active :is(.home-composer-idle,.home-composer-tools),
 .home-composer.is-finishing .home-cta{display:none}
-.home-composer-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.home-composer:not(.is-lead) .home-composer-body{margin:6px 0 4px;padding:20px 22px}
+.home-composer.is-open .home-step .home-chev{transform:rotate(180deg)}
+.home-composer.is-lead .home-composer-idle{margin-top:20px}
+.home-composer-label{display:block;margin:0 0 7px;font-size:13px;line-height:1.4;color:var(--t2)}
+.home-composer .ui-field.home-composer-input{min-height:44px;font-size:15px}
+/* The border and halo are the ring; forced colors turn this outline visible. */
+.home-composer .home-composer-input:focus-visible{outline:2px solid transparent!important;outline-offset:-2px}
+.home-composer-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px}
+.home-composer.is-active .home-composer-row{margin-top:20px}
 .home-composer-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
-.home-cta{margin-left:auto}
+.home-composer:not(.is-active) .home-cta{margin-left:auto}
 .home-obj{position:relative;min-width:0}
-.home-obj-btn{max-width:340px}
 .home-obj-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .home-composer .ui-pill svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .home-composer .intent-coach{align-self:auto;height:30px;min-height:0;padding:0 11px;background:transparent;font:400 12.5px/1 var(--f-body)}
@@ -83,7 +113,8 @@ html.framed body .shell.home-page{max-width:816px;padding:64px 48px 48px}
 .home-menu-item + .home-menu-link{border-top:1px solid var(--line);border-radius:0 0 var(--r-sm) var(--r-sm)}
 
 /* Finish session: a 1 to 10 rating and an optional note, inside the composer. */
-.home-finish{margin-top:2px;padding-top:12px;border-top:1px solid var(--line)}
+.home-finish{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.home-composer.is-finishing .home-composer-row{display:none}
 .home-finish-set{min-width:0;margin:0;padding:0;border:0}
 .home-finish-q{margin:0 0 10px;padding:0;font-size:13px;font-weight:500;color:var(--t2)}
 .home-rate{flex-wrap:wrap;max-width:100%}
@@ -94,8 +125,7 @@ html.framed body .shell.home-page{max-width:816px;padding:64px 48px 48px}
 .home-finish-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 
 /* An old coaching stint, at the foot of the composer. */
-.home-stint{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-top:12px;padding-top:10px;
-  border-top:1px solid var(--line);font-size:12px;line-height:1.5;color:var(--t3)}
+.home-stint{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin-top:12px;font-size:12px;line-height:1.5;color:var(--t3)}
 body .home-page .nextstep-stint-end{padding:0;min-height:0;border:0!important;background:none!important;color:var(--t2)!important;
   font:inherit;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px;cursor:pointer}
 body .home-page .nextstep-stint-end:hover{color:var(--t1)!important}
@@ -105,18 +135,14 @@ body .home-page .nextstep-stint-end:hover{color:var(--t1)!important}
 .home-errpanel .vline{margin:0;font-size:14px;font-weight:500}
 .home-errpanel .vsmall{margin:4px 0 0;font:400 13px/1.5 var(--f-body);color:var(--t2)}
 
-/* Suggestions (the quick guide opens below them) */
-.home-orientation{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;margin:16px 0 0}
-.home-orientation .ui-pill{border-color:var(--line)}
-:root[data-theme="aura"] .home-orientation .ui-pill{background:color-mix(in srgb,var(--bg) 55%,transparent)}
-:root[data-theme="aura"] .home-orientation .ui-pill:hover{background:var(--hover)}
+/* Other places to go (the quick guide opens below them) */
+.home-orientation{display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px;margin:28px 0 0;padding-top:16px;border-top:1px solid var(--line)}
+.home-orientation .ui-link{color:var(--t3)}
 
 /* Sections and rows */
-.home-block{margin-top:44px}
+.home-block{margin-top:30px}
 .home-block-p{margin:0 0 8px;font-size:13px;line-height:1.5;color:var(--t3)}
 .home-missed-error{margin:8px 0 0;font-size:13px;color:var(--error)}
-.home-more{margin:6px 0 0}
-.home-caught-up{margin:40px 0 0;font-size:13px;color:var(--t3);text-align:center}
 .home-rows{display:flex;flex-direction:column;gap:1px}
 .home-review-match{position:relative;min-height:58px}
 .home-champ{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:var(--selected);
@@ -128,23 +154,14 @@ body .home-page .nextstep-stint-end:hover{color:var(--t1)!important}
 .home-review-result{font-weight:500}
 .home-review-sub .vsmall{margin:0;font:inherit;color:inherit}
 .home-review-result:not([hidden]) + .vsmall:not(:empty)::before{content:' \00B7  '}
-.home-kda{flex:none;font:500 12.5px/1 var(--f-num);color:var(--t2);white-space:nowrap}
 .home-review-actions{display:flex;flex:none;align-items:center;gap:6px}
-.home-review-open{min-width:62px;font-size:13px;font-weight:500;color:var(--t3);text-align:right;text-decoration:none;white-space:nowrap}
-.home-review-open::after{content:'';position:absolute;inset:0;border-radius:inherit}
-.home-review-match:has(.home-review-open):hover{background:var(--hover)}
-.home-review-match:hover .home-review-open,.home-review-open:focus-visible{color:var(--t1)}
-body .home-page .home-review-skip{position:relative;z-index:1;height:30px;min-height:0;padding:0 10px;
+body .home-page .home-review-skip{height:30px;min-height:0;padding:0 10px;
   border:1px solid transparent!important;border-radius:var(--btn-radius)!important;background:transparent!important;
   color:var(--t3)!important;font:500 12.5px/1 var(--f-body)}
 body .home-page .home-review-skip:hover:not(:disabled){background:var(--hover)!important;color:var(--t1)!important}
-/* Skip waits quietly until the row is pointed at or focused; Tab still reaches it. */
-.home-review-match:has(.home-review-open):not(:hover,:focus-within) .home-review-skip{opacity:0}
 body .home-page .home-review-actions .cta{align-self:center;height:30px;min-height:0;margin:0;padding:0 12px;font:500 12.5px/1 var(--f-body)}
 
 /* The last 30 days. The adherence streak stays gold: it is a retention mechanic. */
-.home-caption{margin:0;font-size:12.5px;line-height:1.4;color:var(--t3)}
-.home-caption b{font-weight:400}
 .home-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:8px}
 .home-stat-v{margin:0;font:var(--display-weight) 24px/1.15 var(--f-display);color:var(--t1);
   font-variant-numeric:tabular-nums;letter-spacing:var(--display-track)!important}
@@ -155,14 +172,13 @@ body .home-page .home-review-actions .cta{align-self:center;height:30px;min-heig
 .home-stat.is-empty .home-stat-v{font:400 15px/1.6 var(--f-body);color:var(--t3);letter-spacing:normal!important}
 
 @media (prefers-reduced-motion:no-preference){
-  .home-composer{transition:border-color .15s ease,box-shadow .15s ease}
-  .home-review-open{transition:color .15s ease}
+  .home-step .home-chev{transition:transform .15s ease}
 }
 @media (max-width:900px){
-  html.framed body .shell.home-page{padding:40px 24px 32px}
+  html.framed body .shell.home-page{padding:28px 24px 32px}
 }
 @media (max-width:640px){
   .home-stats{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:16px}
-  .home-kda{display:none}
-  .home-obj-btn{max-width:220px}
+  .home-page .home-lead-h{font-size:26px}
+  .home-card{padding:20px}
 }
