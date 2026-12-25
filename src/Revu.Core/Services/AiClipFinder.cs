@@ -9,6 +9,11 @@ public sealed record AiClipSearch(string VideoPath, string Objective, string Det
 
 public sealed record AiClipMoment(double At, int Confidence);
 
+/// <summary>What a search is doing: <c>plan</c>, <c>watch</c> (reading a stretch), <c>pick</c> (choosing moments in it)
+/// or <c>look</c> (a closer look at one moment, where <c>From</c> = <c>To</c>). Times are game-clock seconds.</summary>
+/// <param name="Share">Share of the whole search that is done, 0 to 1.</param>
+public sealed record AiClipProgress(double Share, string Step, int From = 0, int To = 0);
+
 public enum AiClipOutcome { Done, NotVisible, TooShort }
 
 public sealed record AiClipSearchResult(AiClipOutcome Outcome, IReadOnlyList<AiClipMoment> Moments);
@@ -31,10 +36,10 @@ public sealed class AiClipFinder(IAiClipClient client, ILogger<AiClipFinder> log
     public delegate Task<IReadOnlyList<AiClipFrame>> ReadFrames(double start, double end, int every, int width, int height, CancellationToken ct);
 
     /// <param name="read">Supplied by the caller, which decides when the PC is free to decode video.</param>
-    /// <param name="progress">Share of the search that is done, 0 to 1.</param>
     public async Task<AiClipSearchResult> FindAsync(AiClipSearch search, string token, ReadFrames read,
-        IProgress<double>? progress, CancellationToken ct)
+        IProgress<AiClipProgress>? progress, CancellationToken ct)
     {
+        progress?.Report(new(0, "plan"));
         var plan = await RetryAsync(() => client.PlanAsync(search.Objective, search.Details, search.Role, search.DurationS, token, ct), ct).ConfigureAwait(false);
         if (!plan.Visible) return new(AiClipOutcome.NotVisible, []);
         if (plan.TooShort || plan.EveryS <= 0 || plan.EndS <= plan.StartS) return new(AiClipOutcome.TooShort, []);
@@ -48,14 +53,18 @@ public sealed class AiClipFinder(IAiClipClient client, ILogger<AiClipFinder> log
         var found = new List<AiClipMoment>();
         int looks = 0, answered = 0;
         AiClipException? unanswered = null;
+        const double planned = 0.04, scanned = 0.6;
+        double share = planned;
 
         for (var part = 0; part < parts; part++)
         {
-            progress?.Report(0.6 * part / parts);
             var start = plan.StartS + part * stretch;
+            var (from, to) = ((int)start, (int)Math.Min(plan.EndS, start + stretch));
+            Step("watch", planned + (scanned - planned) * part / parts, from, to);
             var frames = await read(start, Math.Min(plan.EndS, start + stretch), plan.EveryS, 896, 504, ct).ConfigureAwait(false);
             if (frames.Count == 0) continue;
             if (frames.Count > ScanFrames) frames = [.. frames.Take(ScanFrames)];
+            Step("pick", planned + (scanned - planned) * (part + 0.5) / parts, from, to);
             var events = search.Events.Where(e => e.T >= frames[0].Time && e.T <= frames[^1].Time).ToList();
             var moments = await AnswerAsync(() => client.ScanAsync(goal, frames, events, token, ct)).ConfigureAwait(false);
             if (moments is null) continue;
@@ -73,7 +82,7 @@ public sealed class AiClipFinder(IAiClipClient client, ILogger<AiClipFinder> log
             var all = candidates.OrderBy(c => c.Rank).ThenBy(c => c.T).ToList();
             for (var i = 0; i < all.Count && looks < MaxLooks; i++)
             {
-                progress?.Report(0.6 + 0.4 * looks / Math.Min(all.Count, MaxLooks));
+                share = scanned + (1 - scanned) * looks / Math.Min(all.Count, MaxLooks);
                 await LookAsync(all[i].T).ConfigureAwait(false);
             }
         }
@@ -85,12 +94,19 @@ public sealed class AiClipFinder(IAiClipClient client, ILogger<AiClipFinder> log
             if (kept.Count < plan.MaxClips && kept.All(k => Math.Abs(k.At - moment.At) > ClipGapS)) kept.Add(moment);
         return new(AiClipOutcome.Done, [.. kept.OrderBy(m => m.At)]);
 
+        void Step(string step, double done, int from, int to)
+        {
+            share = done;
+            progress?.Report(new(share, step, from, to));
+        }
+
         async Task LookAsync(double t)
         {
             if (looks >= MaxLooks || (firstOnes && found.Count >= plan.MaxClips)) return;
             // Already looked at, or already kept or dropped by the player.
             if (seen.Any(s => Math.Abs(s - t) <= CandidateGapS) || search.Decided.Any(d => Math.Abs(d - t) <= ClipGapS)) return;
             seen.Add(t);
+            Step("look", share, (int)t, (int)t);
             var frames = await read(Math.Max(0, t - LookBeforeS), Math.Min(search.DurationS, t + LookAfterS), LookEveryS, 1280, 720, ct).ConfigureAwait(false);
             if (frames.Count == 0) return;
             looks++;

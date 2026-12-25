@@ -39,7 +39,7 @@ public sealed class AiClipWorker
     private readonly Channel<long> _queue = Channel.CreateUnbounded<long>(new UnboundedChannelOptions { SingleReader = true });
     private readonly SemaphoreSlim _keep = new(1, 1);
     private readonly object _gate = new();
-    private (long GameId, CancellationTokenSource Stop, double Progress)? _running;
+    private (long GameId, CancellationTokenSource Stop, AiClipProgress Progress)? _running;
     private (string Token, AiClipAccess Access, DateTime Until)? _access;
     private int _started;
 
@@ -73,7 +73,7 @@ public sealed class AiClipWorker
 
     public sealed record Reply(bool Ok, string Error = "", long? BookmarkId = null);
     public sealed record Status(bool Allowed, bool On, string State, string Reason, bool Waiting, double Progress,
-        long ObjectiveId, string Objective, IReadOnlyList<AiClipSuggestion> Clips);
+        string Step, int StepFromS, int StepToS, long ObjectiveId, string Objective, IReadOnlyList<AiClipSuggestion> Clips);
 
     /// <summary>Start the dispatcher (idempotent) and pick up what the last run left. Only the non-isolated host calls this.</summary>
     public void Start()
@@ -94,10 +94,11 @@ public sealed class AiClipWorker
     {
         var access = await AccessAsync(ct).ConfigureAwait(false);
         var game = gameId > 0 ? _store.Get(gameId) : null;
-        double progress = 0;
+        var progress = new AiClipProgress(0, "");
         lock (_gate) if (_running is { } running && running.GameId == gameId) progress = running.Progress;
         return new Status(access.Allowed, access.On, game?.Status ?? "", game?.Reason ?? "",
-            game is not null && AiClipStatus.IsActive(game.Status) && _playing(), progress,
+            game is not null && AiClipStatus.IsActive(game.Status) && _playing(), progress.Share,
+            progress.Step, progress.From, progress.To,
             game?.ObjectiveId ?? 0, game?.Objective ?? "", game?.Clips ?? []);
     }
 
@@ -254,7 +255,7 @@ public sealed class AiClipWorker
     private async Task RunAsync(long gameId, CancellationToken stopping)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-        lock (_gate) _running = (gameId, stop, 0);
+        lock (_gate) _running = (gameId, stop, new AiClipProgress(0, ""));
         try
         {
             if (_store.Get(gameId)?.Status != AiClipStatus.Queued && _store.Get(gameId)?.Status != AiClipStatus.Running) return;
@@ -367,7 +368,7 @@ public sealed class AiClipWorker
         return new(Guid.NewGuid().ToString("N"), run.ObjectiveId, run.Objective, at, Math.Max(0, at - ClipBeforeS), at + ClipAfterS, moment.Confidence);
     }
 
-    private void Report(long gameId, double progress)
+    private void Report(long gameId, AiClipProgress progress)
     {
         lock (_gate)
         {
@@ -386,8 +387,8 @@ public sealed class AiClipWorker
     /// <summary>The page re-reads the status; the event only says when.</summary>
     private void Publish(long gameId) => _hub.Publish("aiClipsProgress", new { gameId });
 
-    private sealed class ProgressSink(Action<double> report) : IProgress<double>
+    private sealed class ProgressSink(Action<AiClipProgress> report) : IProgress<AiClipProgress>
     {
-        public void Report(double value) => report(value);
+        public void Report(AiClipProgress value) => report(value);
     }
 }

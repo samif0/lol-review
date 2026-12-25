@@ -24,6 +24,28 @@ const RESULTS = {
   too_short: 'This game ended too early for this objective.',
 };
 
+// The loader: a word for the mood, and a 3x3 grid (a tiny minimap) whose dots light up in turn.
+const WORDS = ['Scouting', 'Warding', 'Roaming', 'Face-checking', 'Pondering', 'Kiting', 'Last-hitting', 'Rewinding',
+  'Shot-calling', 'Tracking the jungler', 'Checking the minimap', 'Holding the wave', 'Theorycrafting', 'Side-eyeing that trade',
+  'Counting cooldowns', 'Pathing', 'Contesting', 'Zoning', 'Peeling', 'Squinting at the fog of war'];
+const PATTERNS = [
+  [[0], [1], [2], [5], [8], [7], [6], [3]],
+  [[0], [1, 3], [2, 4, 6], [5, 7], [8]],
+  [[4], [1, 3, 5, 7], [0, 2, 6, 8], [1, 3, 5, 7]],
+  [[0, 3, 6], [1, 4, 7], [2, 5, 8], [1, 4, 7]],
+];
+const TICK_MS = 180, TICKS_PER_WORD = 24;
+
+/** What the search is doing now, in game-clock times. */
+export function aiClipStep({ step, stepFromS: from, stepToS: to }) {
+  const span = `${aiClipClock(from)} to ${aiClipClock(to)}`;
+  return step === 'plan' ? 'Working out what your objective looks like in game'
+    : step === 'watch' ? `Watching ${span}`
+      : step === 'pick' ? `Picking out moments from ${span}`
+        : step === 'look' ? `Taking a closer look at ${aiClipClock(from)}`
+          : 'Getting the recording ready';
+}
+
 export const aiClipProblem = code => PROBLEMS[code] || 'Something went wrong. Try again.';
 export const aiClipClock = seconds => {
   const s = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -38,10 +60,12 @@ export const aiClipClock = seconds => {
  * @param canRecord () => boolean, record (bookmarkId, button) => void: narrate the kept clip
  */
 export function createAiClips({ host, invoke, objective, play, onKept, canRecord = () => false, record = () => {},
-  target = globalThis.window, storage = globalThis.sessionStorage, timers = globalThis, pollMs = 5000 }) {
+  target = globalThis.window, storage = globalThis.sessionStorage, timers = globalThis, pollMs = 5000,
+  still = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches, random = Math.random }) {
   const el = name => host.querySelector(`[data-ai="${name}"]`);
   const show = (name, on) => { el(name).hidden = !on; };
   let gameId = 0, status = null, busy = false, problem = '', dropped = null, shownId = '', timer = null, reads = 0;
+  let motion = null, tick = 0, pattern = 0, words = [];
 
   const drafts = () => { try { return JSON.parse(storage?.getItem(DRAFTS) || '{}') || {}; } catch { return {}; } };
   function saveDraft(id, text) {
@@ -55,9 +79,35 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
   const current = () => waiting()[0] || null;
   const searching = () => ACTIVE.has(status?.state);
 
+  // Every word once, in a new order, before any comes back.
+  function nextWord() {
+    if (!words.length) words = WORDS.map(word => [random(), word]).sort((a, b) => a[0] - b[0]).map(([, word]) => word);
+    if (words.length > 1 && `${words.at(-1)}…` === el('word').textContent) words.unshift(words.pop());
+    el('word').textContent = `${words.pop()}…`;
+  }
+  function move() {
+    if (tick % TICKS_PER_WORD === 0) { nextWord(); pattern = Math.floor(random() * PATTERNS.length); }
+    // With reduced motion the words still change; the dots keep still.
+    if (!still || tick === 0) {
+      const lit = PATTERNS[pattern][tick % PATTERNS[pattern].length];
+      [...el('dots').children].forEach((dot, i) => dot.classList.toggle('is-lit', still ? i === 4 : lit.includes(i)));
+    }
+    tick++;
+  }
+  function animate(on) {
+    show('loader', on);
+    if (on && !motion) { tick = 0; move(); motion = timers.setInterval(move, TICK_MS); }
+    if (!on && motion) { timers.clearInterval(motion); motion = null; }
+  }
+
+  function poll(on) {
+    if (on && !timer) timer = timers.setInterval(() => { void read(); }, pollMs);
+    if (!on && timer) { timers.clearInterval(timer); timer = null; }
+  }
+
   function paint() {
     host.hidden = !(status?.allowed && gameId);
-    if (host.hidden) { shownId = ''; return; }
+    if (host.hidden) { shownId = ''; animate(false); poll(false); return; }
     const clip = current(), left = waiting().length, focus = objective();
     el('count').textContent = left ? `${left} to look at` : '';
     show('card', !!clip);
@@ -72,10 +122,12 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
 
     const percent = Math.max(0, Math.min(100, Math.round((status.progress || 0) * 100)));
     show('bar', searching());
+    animate(status.state === 'running' && !status.waiting);
+    el('percent').textContent = `${percent}%`;
     el('fill').style.width = `${percent}%`;
     el('message').textContent = problem ? aiClipProblem(problem)
       : searching() ? (status.waiting ? 'Waiting until you are out of champ select and your game.'
-        : status.state === 'queued' ? 'Waiting for another recording to finish.' : `Looking through the recording… ${percent}%`)
+        : status.state === 'queued' ? 'Up next. It starts as soon as it can.' : aiClipStep(status))
         : dropped ? 'Dropped.'
           : clip ? ''
             : status.state === 'failed' ? aiClipProblem(status.reason)
@@ -87,8 +139,7 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
     show('stop', searching());
     show('find', !searching() && !clip);
     el('find').textContent = ['done', 'failed', 'cancelled'].includes(status.state) ? 'Search again' : 'Find clips';
-    if (searching() && !timer) timer = timers.setInterval(() => { void read(); }, pollMs);
-    if (!searching() && timer) { timers.clearInterval(timer); timer = null; }
+    poll(searching());
   }
 
   async function read() {

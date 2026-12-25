@@ -11,7 +11,17 @@
 .vp-ai .vp-ai-note{min-height:72px;padding:8px 10px;font:400 14px/1.5 var(--f-body);resize:vertical}
 .vp-ai .vp-ai-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .vp-ai .vp-ai-record{justify-self:start;font-size:13px}
+/* The dots are lit one after another by ai-clips.mjs; only the fade is CSS. */
+.vp-ai .vp-ai-loader{display:flex;align-items:center;gap:10px}
+.vp-ai .vp-ai-dots{flex:none;display:grid;grid-template-columns:repeat(3,4px);gap:3px}
+.vp-ai .vp-ai-dots i{width:4px;height:4px;border-radius:50%;background:var(--accent);opacity:.2}
+.vp-ai .vp-ai-dots i.is-lit{opacity:1}
+.vp-ai .vp-ai-word{flex:1;min-width:0;font:500 14px/1.4 var(--f-body);color:var(--t1)}
 .vp-ai .vp-ai-bar{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
 .vp-ai .vp-ai-bar span{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent)}
+@media (prefers-reduced-motion:no-preference){
+  .vp-ai .vp-ai-dots i{transition:opacity .45s ease}
+  .vp-ai .vp-ai-bar span{transition:width .6s ease}
+}
 .vp-ai .vp-ai-message{margin:0;font-size:13px;line-height:1.5;color:var(--t2);font-variant-numeric:tabular-nums}
 .vp-ai .vp-ai-message.is-error{color:var(--error)}

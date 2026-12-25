@@ -64,6 +64,27 @@ public sealed class AiClipFinderTests
     }
 
     [Fact]
+    public async Task Progress_NamesEachStepAndNeverGoesBack()
+    {
+        var server = new FakeServer { OnScan = (from, _) => [from + 20], OnLook = at => new(true, 50, at) };
+        var steps = new List<AiClipProgress>();
+
+        await new AiClipFinder(server, NullLogger<AiClipFinder>.Instance).FindAsync(
+            new("v.mp4", "Trade", "", "Ahri", "MIDDLE", 1800, [], []), "tok", Read, new Sink(steps), CancellationToken.None);
+
+        Assert.Equal(["plan", "watch", "pick", "watch", "pick", "watch", "pick", "look", "look", "look"], steps.Select(s => s.Step));
+        Assert.Equal(steps.Select(s => s.Share).Order(), steps.Select(s => s.Share));
+        Assert.All(steps, s => Assert.InRange(s.Share, 0, 0.99));
+        Assert.All(steps.Where(s => s.Step == "watch"), s => Assert.True(s.To > s.From));
+        Assert.Equal(server.Looks.Select(t => (int)t), steps.Where(s => s.Step == "look").Select(s => s.From));
+    }
+
+    private sealed class Sink(List<AiClipProgress> steps) : IProgress<AiClipProgress>
+    {
+        public void Report(AiClipProgress value) => steps.Add(value);
+    }
+
+    [Fact]
     public async Task First_StopsReadingOnceThereAreEnough()
     {
         var server = new FakeServer
