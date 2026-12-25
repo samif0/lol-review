@@ -7,6 +7,8 @@
 .vp-ai .vp-ai-card{display:grid;gap:10px;padding:14px}
 .vp-ai .vp-ai-when{display:flex;align-items:baseline;gap:10px;margin:0;font-size:13.5px;line-height:1.45;color:var(--t2)}
 .vp-ai .vp-ai-clock{flex:none;font:500 13.5px/1.45 var(--f-data);color:var(--t1);font-variant-numeric:tabular-nums}
+.vp-ai .vp-ai-watch{width:100%;gap:8px}
+.vp-ai .vp-ai-decide{display:grid;gap:10px}
 .vp-ai .vp-ai-label{font:500 14px/1.4 var(--f-body);color:var(--t1)}
 .vp-ai .vp-ai-note{min-height:72px;padding:8px 10px;font:400 14px/1.5 var(--f-body);resize:vertical}
 .vp-ai .vp-ai-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}

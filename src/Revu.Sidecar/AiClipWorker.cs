@@ -8,7 +8,7 @@ using Revu.Core.Services;
 namespace Revu.Sidecar;
 
 /// <summary>
-/// Finds clips for a learning objective, one game at a time: on the player's click, or by itself once a
+/// Finds clips for the player's in-game objectives, one game at a time: on the player's click, or by itself once a
 /// match's recording is saved. It waits while League is in champ select or a game, and stops reading
 /// video the moment one starts. Suggestions are only stored; a clip file is cut when the player keeps one.
 /// </summary>
@@ -73,7 +73,7 @@ public sealed class AiClipWorker
 
     public sealed record Reply(bool Ok, string Error = "", long? BookmarkId = null);
     public sealed record Status(bool Allowed, bool On, string State, string Reason, bool Waiting, double Progress,
-        string Step, int StepFromS, int StepToS, long ObjectiveId, string Objective, IReadOnlyList<AiClipSuggestion> Clips);
+        string Step, int StepFromS, int StepToS, long ObjectiveId, string Objective, int More, IReadOnlyList<AiClipSuggestion> Clips);
 
     /// <summary>Start the dispatcher (idempotent) and pick up what the last run left. Only the non-isolated host calls this.</summary>
     public void Start()
@@ -96,13 +96,16 @@ public sealed class AiClipWorker
         var game = gameId > 0 ? _store.Get(gameId) : null;
         var progress = new AiClipProgress(0, "");
         lock (_gate) if (_running is { } running && running.GameId == gameId) progress = running.Progress;
+        var more = access.Allowed && game is not null && !AiClipStatus.IsActive(game.Status)
+            ? (await ObjectivesAsync(gameId).ConfigureAwait(false)).Count(o => !game.Finished().Contains(o.Id)) : 0;
         return new Status(access.Allowed, access.On, game?.Status ?? "", game?.Reason ?? "",
             game is not null && AiClipStatus.IsActive(game.Status) && _playing(), progress.Share,
             progress.Step, progress.From, progress.To,
-            game?.ObjectiveId ?? 0, game?.Objective ?? "", game?.Clips ?? []);
+            game?.ObjectiveId ?? 0, game?.Objective ?? "", more, game?.Clips ?? []);
     }
 
-    /// <summary>The player asked for clips. <paramref name="objectiveId"/> null = the main in-game objective.</summary>
+    /// <summary>The player asked for clips. <paramref name="objectiveId"/> null = every active
+    /// in-game objective this game was not searched for yet, or all of them again when there is none left.</summary>
     public async Task<Reply> FindAsync(long gameId, long? objectiveId, CancellationToken ct)
     {
         if (!(await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false)).SignedIn) return new(false, "needs_login");
@@ -209,15 +212,21 @@ public sealed class AiClipWorker
         var game = await _games.GetAsync(gameId).ConfigureAwait(false);
         if (game is null) return new(false, "not_found");
         if (await SidecarEndpoints.ResolveLocalVodPathAsync(_vod, gameId).ConfigureAwait(false) is null) return new(false, "no_recording");
-        var objective = await ObjectiveAsync(objectiveId, game.ChampionName).ConfigureAwait(false);
-        if (objective is null) return new(false, "no_objective");
+        var objectives = objectiveId is > 0
+            ? await _objectives.GetAsync(objectiveId.Value).ConfigureAwait(false) is { } one ? [one] : []
+            : await ObjectivesAsync(gameId).ConfigureAwait(false);
+        if (objectives.Count == 0) return new(false, "no_objective");
 
         var queued = false;
         _store.Update(gameId, g =>
         {
             if (g is not null && AiClipStatus.IsActive(g.Status)) return null;
             queued = true;
-            return new AiClipGame(gameId, objective.Id, objective.Title, AiClipStatus.Queued, "", 0, 0, g?.Clips ?? []);
+            var searched = g?.Finished() ?? [];
+            var todo = objectives.Where(o => !searched.Contains(o.Id)).ToList();
+            if (todo.Count == 0) todo = [.. objectives];
+            return new AiClipGame(gameId, todo[0].Id, todo[0].Title, AiClipStatus.Queued, "", 0, 0, g?.Clips ?? [],
+                [.. todo.Select(o => o.Id)], searched);
         });
         if (queued)
         {
@@ -227,11 +236,12 @@ public sealed class AiClipWorker
         return new(true);
     }
 
-    private async Task<ObjectiveSummary?> ObjectiveAsync(long? id, string champion)
+    /// <summary>The active in-game objectives that apply to this game's champion, the main one first.</summary>
+    private async Task<IReadOnlyList<ObjectiveSummary>> ObjectivesAsync(long gameId)
     {
-        if (id is > 0) return await _objectives.GetAsync(id.Value).ConfigureAwait(false);
-        var active = await _objectives.GetActiveByPhaseAsync(ObjectivePhases.InGame, champion).ConfigureAwait(false);
-        return active.FirstOrDefault(o => o.IsPriority) ?? active.FirstOrDefault();
+        if (await _games.GetAsync(gameId).ConfigureAwait(false) is not { } game) return [];
+        var active = await _objectives.GetActiveByPhaseAsync(ObjectivePhases.InGame, game.ChampionName).ConfigureAwait(false);
+        return [.. active.OrderByDescending(o => o.IsPriority)];
     }
 
     private async Task DispatchAsync(CancellationToken stopping)
@@ -260,28 +270,45 @@ public sealed class AiClipWorker
         {
             if (_store.Get(gameId)?.Status != AiClipStatus.Queued && _store.Get(gameId)?.Status != AiClipStatus.Running) return;
             await QuietAsync(stop.Token).ConfigureAwait(false);
-            var run = _store.Update(gameId, g => g is null || !AiClipStatus.IsActive(g.Status) ? null
-                : g with { Status = AiClipStatus.Running, Reason = "", Attempts = g.Attempts + 1 });
-            if (run is null || run.Status != AiClipStatus.Running) return;
-            Publish(gameId);
-
-            var result = await SearchAsync(run, stop.Token).ConfigureAwait(false);
-            if (result is null) return;
-            _store.Update(gameId, g => g is null || g.Status != AiClipStatus.Running ? null : g with
+            var todo = _store.Get(gameId)?.Remaining() ?? [];
+            var results = new List<AiClipSearchResult>();
+            AiClipException? unanswered = null;
+            for (var i = 0; i < todo.Count; i++)
             {
-                Status = AiClipStatus.Done,
-                Reason = result.Outcome switch
+                var id = todo[i];
+                var title = (await _objectives.GetAsync(id).ConfigureAwait(false))?.Title;
+                var run = _store.Update(gameId, g => g is null || !AiClipStatus.IsActive(g.Status) ? null
+                    : g with { Status = AiClipStatus.Running, Reason = "", Attempts = g.Attempts + 1, ObjectiveId = id, Objective = title ?? g.Objective });
+                if (run is null || run.Status != AiClipStatus.Running) return;
+                Publish(gameId);
+
+                AiClipSearchResult? result = null;
+                // An objective deleted since, or one the AI gave no usable answer for, never costs the others.
+                if (title is not null)
                 {
-                    AiClipOutcome.NotVisible => "not_visible",
-                    AiClipOutcome.TooShort => "too_short",
-                    _ => result.Moments.Count == 0 ? "none" : "",
-                },
-                // This search's answer replaces what it left undecided last time.
-                Clips = [.. g.Clips.Where(c => c.State != AiClipState.New || c.ObjectiveId != run.ObjectiveId)
-                    .Concat(result.Moments.Select(m => Suggest(run, m))).OrderBy(c => c.AtS)],
-            });
-            _logger.LogInformation("AI clips: {Count} found for game {GameId}", result.Moments.Count, gameId);
-            Publish(gameId);
+                    try { result = await SearchAsync(run, i, todo.Count, stop.Token).ConfigureAwait(false); }
+                    catch (AiClipException ex) when (ex.Kind == AiClipErrorKind.NoAnswer) { unanswered = ex; }
+                    if (_store.Get(gameId)?.Status != AiClipStatus.Running) return;
+                }
+                if (result is not null) results.Add(result);
+                // Each objective's clips show as soon as it is done, and a restart goes on with the next one.
+                _store.Update(gameId, g => g is null || g.Status != AiClipStatus.Running ? null : g with
+                {
+                    Attempts = 0,
+                    Todo = [.. todo.Skip(i + 1)],
+                    Searched = result is null ? g.Finished() : [.. g.Finished().Append(id).Distinct()],
+                    // This search's answer replaces what it left undecided last time.
+                    Clips = result is null ? g.Clips : [.. g.Clips.Where(c => c.State != AiClipState.New || c.ObjectiveId != id)
+                        .Concat(result.Moments.Select(m => Suggest(run, m))).OrderBy(c => c.AtS)],
+                });
+                if (result is not null) _logger.LogInformation("AI clips: {Count} found for game {GameId}, objective {ObjectiveId}", result.Moments.Count, gameId, id);
+            }
+            if (results.Count == 0 && unanswered is not null) throw unanswered;
+            Finish(gameId, results.Count == 0 ? AiClipStatus.Failed : AiClipStatus.Done,
+                results.Count == 0 ? "no_objective"
+                : results.Any(r => r.Moments.Count > 0) ? ""
+                : results.All(r => r.Outcome == AiClipOutcome.TooShort) ? "too_short"
+                : results.All(r => r.Outcome == AiClipOutcome.NotVisible) ? "not_visible" : "none");
         }
         // Closing the app leaves the record as it is, so the next start picks it up.
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -309,7 +336,7 @@ public sealed class AiClipWorker
         }
     }
 
-    private async Task<AiClipSearchResult?> SearchAsync(AiClipGame run, CancellationToken ct)
+    private async Task<AiClipSearchResult?> SearchAsync(AiClipGame run, int index, int count, CancellationToken ct)
     {
         var game = await _games.GetAsync(run.GameId).ConfigureAwait(false);
         var objective = await _objectives.GetAsync(run.ObjectiveId).ConfigureAwait(false);
@@ -331,7 +358,7 @@ public sealed class AiClipWorker
         var decided = run.Clips.Where(c => c.ObjectiveId == run.ObjectiveId && c.State != AiClipState.New).Select(c => (double)c.AtS).ToList();
         var search = new AiClipSearch(video!, objective.Title, details, game.ChampionName, game.Position, game.GameDuration, events, decided);
         return await _finder.FindAsync(search, token, (start, end, every, width, height, stop) =>
-            ReadWhenQuietAsync(video!, start, end, every, width, height, stop), new ProgressSink(p => Report(run.GameId, p)), ct).ConfigureAwait(false);
+            ReadWhenQuietAsync(video!, start, end, every, width, height, stop), new ProgressSink(p => Report(run.GameId, p with { Share = (index + p.Share) / count })), ct).ConfigureAwait(false);
     }
 
     /// <summary>The game always wins: video is read only outside champ select and matches, and a read that is

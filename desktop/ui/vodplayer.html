@@ -335,14 +335,16 @@
             <div class="vp-event-heading"><h3 id="vp-ai-title">AI clips</h3><span class="vp-ai-count" data-ai="count"></span></div>
             <div class="vp-ai-card ui-raised" data-ai="card" hidden>
               <p class="vp-ai-when"><span class="vp-ai-clock" data-ai="clock"></span><span data-ai="objective"></span></p>
-              <label class="vp-ai-label" for="vp-ai-note">What's the lesson?</label>
-              <textarea class="vp-ai-note ui-field" id="vp-ai-note" data-ai="note" rows="3" maxlength="2000"></textarea>
-              <div class="vp-ai-actions">
-                <button class="ui-btn ui-btn-primary" type="button" data-ai="keep">Keep</button>
-                <button class="ui-btn ui-btn-quiet" type="button" data-ai="watch">Watch</button>
-                <button class="ui-btn ui-btn-ghost" type="button" data-ai="drop">Drop</button>
+              <button class="vp-ai-watch ui-btn" type="button" data-ai="watch"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span data-ai="watch-label"></span></button>
+              <div class="vp-ai-decide" data-ai="decide" hidden>
+                <label class="vp-ai-label" for="vp-ai-note">What's the lesson?</label>
+                <textarea class="vp-ai-note ui-field" id="vp-ai-note" data-ai="note" rows="3" maxlength="2000" placeholder="Optional"></textarea>
+                <div class="vp-ai-actions">
+                  <button class="ui-btn ui-btn-primary" type="button" data-ai="keep">Save clip</button>
+                  <button class="ui-btn ui-btn-quiet" type="button" data-ai="drop">Skip</button>
+                </div>
+                <button class="vp-ai-record ui-link" type="button" data-ai="record" hidden>Save and say it out loud</button>
               </div>
-              <button class="vp-ai-record ui-link" type="button" data-ai="record" hidden>Keep and say it out loud</button>
             </div>
             <div class="vp-ai-loader" data-ai="loader" aria-hidden="true" hidden>
               <span class="vp-ai-dots" data-ai="dots"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>

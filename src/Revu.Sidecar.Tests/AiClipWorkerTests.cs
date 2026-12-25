@@ -160,6 +160,52 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         Assert.Equal(AiClipState.New, _store.Get(GameId)!.Clips[0].State);
     }
 
+    private Task<long> AddObjectiveAsync(string title) => _scope.Objectives.CreateWithPhasesAsync(title, "", "primary", "", "",
+        practicePre: false, practiceIn: true, practicePost: false);
+
+    [Fact]
+    public async Task Find_SearchesEveryInGameObjective()
+    {
+        var second = await AddObjectiveAsync("Track the jungler");
+        await _scope.Objectives.CreateWithPhasesAsync("Plan the lane", "", "primary", "", "", practicePre: true, practiceIn: false, practicePost: false);
+
+        var game = await FoundAsync();
+
+        Assert.Equal(["Trade when they miss", "Track the jungler"], _server.Asked.Order(StringComparer.Ordinal).Reverse());
+        Assert.Equal([2, 2], game.Clips.GroupBy(c => c.ObjectiveId).Select(g => g.Count()));
+        Assert.Contains(game.Clips, c => c.ObjectiveId == second && c.Objective == "Track the jungler");
+        Assert.Equal(("", 0), (game.Reason, (await _worker.GetStatusAsync(GameId, CancellationToken.None)).More));
+    }
+
+    [Fact]
+    public async Task SearchingAgain_StartsWithTheObjectivesNotSearchedYet()
+    {
+        // A record 4.9.0 wrote: one objective, no lists, a clip still undecided.
+        var old = new AiClipSuggestion("old", _objectiveId, "Trade when they miss", 300, 285, 310, 90);
+        _store.Update(GameId, _ => new AiClipGame(GameId, _objectiveId, "Trade when they miss", AiClipStatus.Done, "", 1, 0, [old]));
+        var second = await AddObjectiveAsync("Track the jungler");
+        Assert.Equal(1, (await _worker.GetStatusAsync(GameId, CancellationToken.None)).More);
+
+        _worker.Start();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+        for (var i = 0; i < 500 && _store.Get(GameId)!.Status != AiClipStatus.Done; i++) await Task.Delay(20);
+
+        Assert.Equal(["Track the jungler"], _server.Asked);
+        Assert.Contains(_store.Get(GameId)!.Clips, c => c.Id == "old");
+        Assert.Equal([_objectiveId, second], _store.Get(GameId)!.Finished());
+    }
+
+    [Fact]
+    public async Task AnInterruptedSearch_GoesOnWithTheObjectivesLeft()
+    {
+        var second = await AddObjectiveAsync("Track the jungler");
+        _store.Update(GameId, _ => new AiClipGame(GameId, second, "Track the jungler", AiClipStatus.Running, "", 1, 0, [], [second], [_objectiveId]));
+        _worker.Start();
+        await WaitAsync(AiClipStatus.Done);
+
+        Assert.Equal(["Track the jungler"], _server.Asked);
+    }
+
     [Fact]
     public async Task SavedRecording_StartsByItself()
     {

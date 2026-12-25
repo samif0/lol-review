@@ -1,6 +1,6 @@
-// AI clips on the VOD page: finds the moments of this recording that match a learning objective and
-// shows them one at a time. The player watches one, says the lesson in their own words, and keeps or
-// drops it; a clip is saved only on Keep. The search runs in the sidecar, by itself after a recording
+// AI clips on the VOD page: finds the moments of this recording that match the learning objectives and
+// shows them one at a time. The player watches one first; then they can write the lesson in their own
+// words, and keep or drop it; a clip is saved only on Keep. The search runs in the sidecar, by itself after a recording
 // is saved or from Find clips, and aiClipsProgress events (forwarded by shell-outer as
 // `revu:ai-clips-progress`) say when to read its status again. Hidden unless the server allows the account.
 
@@ -19,9 +19,9 @@ const PROBLEMS = {
   save_failed: 'The clip could not be saved. Try again.',
 };
 const RESULTS = {
-  none: 'No clear moments for this objective in this game.',
-  not_visible: 'A recording can\'t show this objective, so there is nothing to clip.',
-  too_short: 'This game ended too early for this objective.',
+  none: 'No clear moments for your objectives in this game.',
+  not_visible: 'A recording can\'t show these objectives, so there is nothing to clip.',
+  too_short: 'This game ended too early to find clips.',
 };
 
 // The loader: a word for the mood, and a 3x3 grid (a tiny minimap) whose dots light up in turn.
@@ -37,12 +37,13 @@ const PATTERNS = [
 const TICK_MS = 180, TICKS_PER_WORD = 24;
 
 /** What the search is doing now, in game-clock times. */
-export function aiClipStep({ step, stepFromS: from, stepToS: to }) {
+export function aiClipStep({ step, stepFromS: from, stepToS: to, objective }) {
+  const goal = objective ? ` for “${objective}”` : '';
   const span = `${aiClipClock(from)} to ${aiClipClock(to)}`;
-  return step === 'plan' ? 'Working out what your objective looks like in game'
-    : step === 'watch' ? `Watching ${span}`
-      : step === 'pick' ? `Picking out moments from ${span}`
-        : step === 'look' ? `Taking a closer look at ${aiClipClock(from)}`
+  return step === 'plan' ? `Working out what to look for${goal}`
+    : step === 'watch' ? `Watching ${span}${goal}`
+      : step === 'pick' ? `Picking out moments from ${span}${goal}`
+        : step === 'look' ? `Taking a closer look at ${aiClipClock(from)}${goal}`
           : 'Getting the recording ready';
 }
 
@@ -54,17 +55,16 @@ export const aiClipClock = seconds => {
 
 /**
  * @param host the section; every part is found by its [data-ai] hook
- * @param objective () => ({ id, title }) | null: the objective in focus on the page
  * @param play (startS, endS) => void: play that stretch of the recording
  * @param onKept async (bookmarkId) => void: the page re-reads its saved clips
  * @param canRecord () => boolean, record (bookmarkId, button) => void: narrate the kept clip
  */
-export function createAiClips({ host, invoke, objective, play, onKept, canRecord = () => false, record = () => {},
+export function createAiClips({ host, invoke, play, onKept, canRecord = () => false, record = () => {},
   target = globalThis.window, storage = globalThis.sessionStorage, timers = globalThis, pollMs = 5000,
   still = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches, random = Math.random }) {
   const el = name => host.querySelector(`[data-ai="${name}"]`);
   const show = (name, on) => { el(name).hidden = !on; };
-  let gameId = 0, status = null, busy = false, problem = '', dropped = null, shownId = '', timer = null, reads = 0;
+  let gameId = 0, status = null, busy = false, problem = '', dropped = null, shownId = '', pinned = '', watched = new Set(), timer = null, reads = 0;
   let motion = null, tick = 0, pattern = 0, words = [];
 
   const drafts = () => { try { return JSON.parse(storage?.getItem(DRAFTS) || '{}') || {}; } catch { return {}; } };
@@ -76,7 +76,8 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
   }
 
   const waiting = () => (status?.clips || []).filter(clip => clip.state === 'new');
-  const current = () => waiting()[0] || null;
+  // The clip on screen stays put while another objective's search adds earlier ones.
+  const current = () => waiting().find(clip => clip.id === pinned) || waiting()[0] || null;
   const searching = () => ACTIVE.has(status?.state);
 
   // Every word once, in a new order, before any comes back.
@@ -108,15 +109,22 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
   function paint() {
     host.hidden = !(status?.allowed && gameId);
     if (host.hidden) { shownId = ''; animate(false); poll(false); return; }
-    const clip = current(), left = waiting().length, focus = objective();
+    const clip = current(), left = waiting().length, more = searching() ? 0 : status.more || 0;
     el('count').textContent = left ? `${left} to look at` : '';
     show('card', !!clip);
     if (clip && clip.id !== shownId) {
       el('clock').textContent = aiClipClock(clip.atS);
       el('objective').textContent = clip.objective;
       el('note').value = drafts()[clip.id] || '';
+      if (el('note').value) watched.add(clip.id);
     }
-    shownId = clip?.id || '';
+    // Watching comes first: until then it is the one bright button, and there is nothing to decide.
+    const seen = !!clip && watched.has(clip.id);
+    show('decide', seen);
+    el('watch-label').textContent = seen ? 'Watch again' : 'Watch clip';
+    el('watch').classList.toggle('ui-btn-primary', !seen);
+    el('watch').classList.toggle('ui-btn-quiet', seen);
+    shownId = pinned = clip?.id || '';
     show('record', !!clip && canRecord());
     for (const name of ['watch', 'keep', 'drop', 'record', 'note', 'find', 'undo']) el(name).disabled = busy;
 
@@ -128,17 +136,17 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
     el('message').textContent = problem ? aiClipProblem(problem)
       : searching() ? (status.waiting ? 'Waiting until you are out of champ select and your game.'
         : status.state === 'queued' ? 'Up next. It starts as soon as it can.' : aiClipStep(status))
-        : dropped ? 'Dropped.'
-          : clip ? ''
-            : status.state === 'failed' ? aiClipProblem(status.reason)
+        : dropped ? 'Skipped.'
+          : status.state === 'failed' ? aiClipProblem(status.reason)
+            : clip ? ''
               : status.state === 'done' ? RESULTS[status.reason] || 'You have been through every clip.'
-                : focus ? `Finds the moments in this recording that match “${focus.title}”.` : 'Finds the moments in this recording that match your objective.';
-    el('message').classList.toggle('is-error', !!problem || (status.state === 'failed' && !clip && !dropped));
+                : 'Finds the moments in this recording that match your learning objectives.';
+    el('message').classList.toggle('is-error', !!problem || (status.state === 'failed' && !dropped));
     show('message', !!el('message').textContent);
     show('undo', !!dropped && !busy);
     show('stop', searching());
-    show('find', !searching() && !clip);
-    el('find').textContent = ['done', 'failed', 'cancelled'].includes(status.state) ? 'Search again' : 'Find clips';
+    show('find', !searching() && (!clip || more > 0));
+    el('find').textContent = more ? `Search ${more} more objective${more === 1 ? '' : 's'}` : ['done', 'failed', 'cancelled'].includes(status.state) ? 'Search again' : 'Find clips';
     poll(searching());
   }
 
@@ -167,7 +175,11 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
     await read();
   }
 
-  const watch = clip => { if (clip) play(clip.startS, clip.endS); };
+  const watch = clip => {
+    if (!clip) return;
+    watched.add(clip.id);
+    play(clip.startS, clip.endS);
+  };
   // The decision itself is what moves on: the next clip plays without another click.
   function decided(clip, state) {
     clip.state = state;
@@ -184,9 +196,9 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
     });
   }
 
-  el('find').addEventListener('click', () => send('find_ai_clips', { objectiveId: objective()?.id ?? null }));
+  el('find').addEventListener('click', () => send('find_ai_clips', {}));
   el('stop').addEventListener('click', () => send('cancel_ai_clips', {}));
-  el('watch').addEventListener('click', () => watch(current()));
+  el('watch').addEventListener('click', () => { watch(current()); paint(); });
   el('keep').addEventListener('click', () => keep(false));
   el('record').addEventListener('click', () => keep(true));
   el('drop').addEventListener('click', () => {
@@ -194,7 +206,11 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
     if (clip) void send('drop_ai_clip', { clipId: clip.id, dropped: true }, () => { decided(clip, 'dropped'); dropped = clip.id; });
   });
   el('undo').addEventListener('click', () => {
-    if (dropped) void send('drop_ai_clip', { clipId: dropped, dropped: false });
+    const id = dropped;
+    if (id) void send('drop_ai_clip', { clipId: id, dropped: false }, () => {
+      pinned = id;
+      for (const clip of status.clips) if (clip.id === id) clip.state = 'new';
+    });
   });
   el('note').addEventListener('input', () => saveDraft(shownId, el('note').value));
   target?.addEventListener('revu:ai-clips-progress', event => {
@@ -210,7 +226,5 @@ export function createAiClips({ host, invoke, objective, play, onKept, canRecord
       paint();
       return read();
     },
-    /** The objective in focus changed. */
-    refresh: paint,
   };
 }
