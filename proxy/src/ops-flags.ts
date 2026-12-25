@@ -4,6 +4,7 @@
  *
  *   vod_serving = '0'   every public VOD route stops serving (503)
  *   vod_hls     = '0'   no new HLS share starts (409 hls_unavailable)
+ *   ai_clips    = '0'   no AI clip finding (503 ai_clips_unavailable)
  *
  * No row (or any other value) means the wrangler.toml var decides. The table
  * is read in one statement and cached per isolate for OPS_FLAGS_TTL_MS, so a

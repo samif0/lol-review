@@ -50,6 +50,7 @@ import { authWebJwtOrDeny, handleWebSession } from "./web-session";
 import { chargeRiot, takeGlobalKey } from "./riot-budget";
 import { dispatchRiot } from "./riot";
 import { clipUploadLimitOrDeny } from "./user-limits";
+import { handleAiClipsStatus, handleAiClipsStep } from "./ai-clips";
 import {
   handleDeleteTranscript,
   handleGetTranscript,
@@ -266,6 +267,15 @@ async function dispatchClips(request: Request, url: URL, env: Env, ctx: Executio
     const auth = await ownerAuthOrDeny(request, env);
     if (auth instanceof Response) return auth;
     return handleTranscribe(request, env, auth.userId);
+  }
+
+  // AI clip finding (desktop, Bearer, allowlisted accounts only).
+  if (path === "/ai-clips/status" ? request.method === "GET" : path.startsWith("/ai-clips/") && request.method === "POST") {
+    const auth = await ownerAuthOrDeny(request, env);
+    if (auth instanceof Response) return auth;
+    return path === "/ai-clips/status"
+      ? handleAiClipsStatus(env, auth.userId)
+      : handleAiClipsStep(request, env, auth.userId, path);
   }
 
   if (path.startsWith("/clips/") && request.method === "DELETE") {

@@ -20,12 +20,14 @@ export const CLIP_UPLOAD_PER_MINUTE_PER_USER = 30;
 export const TRANSCRIBE_PER_MINUTE_PER_USER = 30;
 export const VOD_STATUS_PER_MINUTE_PER_USER = 30;
 export const VOD_INIT_PER_MINUTE_PER_USER = 6;
+export const AI_CLIPS_PER_MINUTE_PER_USER = 20;
 
 const uploadInitBuckets = new Map<string, Bucket>();
 const clipUploadBuckets = new Map<string, Bucket>();
 const transcribeBuckets = new Map<string, Bucket>();
 const vodStatusBuckets = new Map<string, Bucket>();
 const vodInitBuckets = new Map<string, Bucket>();
+const aiClipsBuckets = new Map<string, Bucket>();
 
 function pruneBuckets(map: Map<string, Bucket>, nowMs: number): void {
   if (map.size < MAX_TRACKED_BUCKETS) return;
@@ -84,6 +86,11 @@ export function vodInitLimitOrDeny(userId: number): Response | null {
   return takeOrDeny(vodInitBuckets, userId, VOD_INIT_PER_MINUTE_PER_USER);
 }
 
+/** POST /ai-clips/*: 20 per minute per user. */
+export function aiClipsLimitOrDeny(userId: number): Response | null {
+  return takeOrDeny(aiClipsBuckets, userId, AI_CLIPS_PER_MINUTE_PER_USER);
+}
+
 /** Test hook: forget every bucket in this isolate. */
 export function resetUserLimits(): void {
   uploadInitBuckets.clear();
@@ -91,4 +98,5 @@ export function resetUserLimits(): void {
   transcribeBuckets.clear();
   vodStatusBuckets.clear();
   vodInitBuckets.clear();
+  aiClipsBuckets.clear();
 }

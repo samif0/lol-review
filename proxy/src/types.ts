@@ -11,6 +11,8 @@ export interface Env {
   // Signs the play tokens of HLS shares (play-token.ts), at least 32 chars.
   // Unset or shorter: no new HLS shares, and HLS playback answers 503.
   VOD_PLAY_SECRET?: string;
+  // Anthropic API key for AI clip finding (ai-clips.ts). Unset: it is off.
+  ANTHROPIC_API_KEY?: string;
 
   // Vars
   // Riot budget (src/riot-budget.ts). AGGREGATE_RPS is the hard cap for
@@ -65,6 +67,11 @@ export interface Env {
   // those accounts only, anything else (default "0") off. Uploads already
   // started and playback are not affected (VOD_SERVING covers playback).
   VOD_HLS?: string;
+  // AI clip finding: "1" on, anything else off. The daily request caps are
+  // digits only; unset uses the defaults in ai-clips.ts.
+  AI_CLIPS?: string;
+  AI_CLIPS_USER_DAILY_REQUESTS?: string;
+  AI_CLIPS_DAILY_REQUESTS?: string;
 
   // Bindings
   DB: D1Database;
