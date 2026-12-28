@@ -39,6 +39,7 @@ public sealed class LcuLiveState
     private bool _isGameInProgress;
     private bool _isInChampSelect;
     private bool _isLcuConnected;
+    private DateTimeOffset _lcuChangedAt = DateTimeOffset.UtcNow;
 
     // ── Deferred pre-game snapshots (written at EOG) — mirror the WinUI
     //    PreGameDialogViewModel statics. The frontend POSTs these as the user
@@ -65,6 +66,8 @@ public sealed class LcuLiveState
     /// at game end and when the client disconnects (the Patterns nudge waits on it).</summary>
     public bool IsInChampSelect { get { lock (_gate) return _isInChampSelect; } }
     public bool IsLcuConnected { get { lock (_gate) return _isLcuConnected; } }
+    /// <summary>Since when the client has been connected or away. A start counts as away until the first check.</summary>
+    public DateTimeOffset LcuChangedAt { get { lock (_gate) return _lcuChangedAt; } }
 
     public int PreGameMood { get { lock (_gate) return _preGameMood; } }
     public string Intention { get { lock (_gate) return _intention; } }
@@ -124,10 +127,11 @@ public sealed class LcuLiveState
         lock (_gate) _hardStop = snapshot;
     }
 
-    public void SetLcuConnected(bool connected)
+    public void SetLcuConnected(bool connected, DateTimeOffset? at = null)
     {
         lock (_gate)
         {
+            if (_isLcuConnected != connected) _lcuChangedAt = at ?? DateTimeOffset.UtcNow;
             _isLcuConnected = connected;
             if (!connected) _isInChampSelect = false;
         }

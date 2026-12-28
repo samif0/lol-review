@@ -97,7 +97,8 @@ function fixture(t, modalExpand = true) {
   const video = new Element('video', surface);
   Object.assign(video, {
     src: 'test-video', currentTime: 0, duration: 60, muted: false, volume: 1, playbackRate: 1, paused: true,
-    pause() { this.paused = true; this.emit('pause'); },
+    // Like a real video, pausing twice sends one event.
+    pause() { if (this.paused) return; this.paused = true; this.emit('pause'); },
     async play() { this.paused = false; this.emit('play'); },
     load() {},
   });
@@ -306,6 +307,20 @@ test('speed shortcuts traverse supported rates, clamp at both ends and sync the 
   assert.equal(f.rate.value, '2');
 });
 
+for (const paused of [true, false]) {
+  test(`a source that is loading ${paused ? 'waits at its start once it was paused' : 'starts by itself'}`, t => {
+    const f = fixture(t, false);
+    const icon = () => f.play.querySelector('.tbtn-icon').dataset.icon;
+    f.transport.attachVideo({ clickToToggle: false });
+    f.video.emit('play');
+    f.transport.load('next-video', { startSeconds: 5 });
+    if (paused) f.transport.pause();
+    assert.equal(icon(), paused ? 'play' : 'pause', 'a video that plays on keeps its icon');
+    f.video.emit('loadedmetadata');
+    assert.deepEqual([f.video.paused, f.video.currentTime, icon()], [paused, 5, paused ? 'play' : 'pause']);
+  });
+}
+
 test('mute and expansion shortcuts ignore held-key repeats and preserve nested hint markup', t => {
   const f = fixture(t, false);
   const hints = new Map();
@@ -347,6 +362,8 @@ test('mute and expansion shortcuts ignore held-key repeats and preserve nested h
   assertIcon(f.fs, 'enlarge');
   f.video.emit('play'); assertIcon(f.play, 'pause');
   f.transport.unload(); assertIcon(f.play, 'play');
+  // A new source stops a playing video without a pause event.
+  f.video.emit('play'); f.transport.load('next-video', { autoplay: false }); assertIcon(f.play, 'play');
   assert.equal(f.play.children.filter(child => child.className === 'tbtn-icon').length, 1, 'icons swap in place');
 });
 

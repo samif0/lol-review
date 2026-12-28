@@ -25,7 +25,7 @@ test('the persistent shell holds the only navigation rail; content pages carry n
 
 test('every page applies its appearance before any stylesheet and links the shared sheets in order', async () => {
   const all = ['index.html', ...pages];
-  assert.equal(all.length, 17);
+  assert.equal(all.length, 18);
   const cacheKey = '?v=appearance-20261012';
   for (const page of all) {
     const html = await read(page);
@@ -84,6 +84,7 @@ test('rail labels and page titles follow the glossary in one place', () => {
   assert.equal(rail.games, 'Match library');
   assert.equal(labels.vodplayer, 'VOD review');
   assert.equal(labels.manualentry, 'Add a game manually');
+  assert.equal(labels.clips, 'AI clips');
   for (const stale of ['Mental check', 'Recording', 'Add a match', 'Log in', 'Dashboard', 'Tilt Check']) {
     assert.ok(!Object.values(labels).includes(stale), stale);
   }
@@ -102,6 +103,7 @@ test('the sidebar footer has one account control: the profile row opens Account 
   // The row is a rail item: markActive lights every .nav-i whose data-nav is the frame's page.
   const fileToNav = vm.runInNewContext(`(${outer.match(/function fileToNav\(pathname\) \{[\s\S]*?\n\}/)[0]})`);
   for (const path of ['/onboarding.html', 'onboarding.html']) assert.equal(fileToNav(path), 'onboarding', path);
+  assert.equal(fileToNav('/clips.html'), 'dashboard', 'the AI clips are a step on Home');
   assert.match(outer, /querySelectorAll\('\.nav-i'\)\.forEach\(\(a\) => \{\s*const active = a\.dataset\.nav === navId;/);
   // Every other way in opens the same page, never the first-launch Welcome card.
   assert.match(await read('settings.html'), /href="onboarding\.html\?signin=1">Manage sign-in</);

@@ -10,7 +10,6 @@ const PROBLEMS = {
   needs_login: 'Sign in again in Settings to find clips.',
   not_allowed: 'AI clips are not turned on for this account.',
   unavailable: 'AI clips are switched off right now.',
-  quota: 'Today\'s AI clip limit is used up. Try again tomorrow.',
   busy: 'The AI is busy right now. Try again in a few minutes.',
   no_recording: 'This game has no recording on this computer.',
   no_objective: 'Add a learning objective you practise in game first.',
@@ -47,11 +46,34 @@ export function aiClipStep({ step, stepFromS: from, stepToS: to, objective }) {
           : 'Getting the recording ready';
 }
 
-export const aiClipProblem = code => PROBLEMS[code] || 'Something went wrong. Try again.';
+/** The daily limit starts over at midnight UTC, whatever hour that is on this computer. */
+export const limitHour = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+  .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// A search that stopped at the limit says so on later days as well, so the words hold on any day.
+export const aiClipProblem = code => (code === 'quota' ? `The daily AI clip limit stopped this search. It resets every day at ${limitHour()}.`
+  : PROBLEMS[code] || 'Something went wrong. Try again.');
 export const aiClipClock = seconds => {
   const s = Math.max(0, Math.floor(Number(seconds) || 0));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
+
+// A clip can wait for days, so a lesson typed for it outlives a restart. Only the newest are kept.
+const KEPT_DRAFTS = 50;
+
+/** Lessons written but not saved yet, by clip id. The recording page and the AI clips page share them. */
+export function lessonDrafts(storage = globalThis.localStorage) {
+  const read = () => { try { return JSON.parse(storage?.getItem(DRAFTS) || '{}') || {}; } catch { return {}; } };
+  return {
+    get: id => read()[id] || '',
+    set(id, text) {
+      if (!id) return;
+      const all = read();
+      delete all[id];
+      if (text) all[id] = text;
+      try { storage?.setItem(DRAFTS, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-KEPT_DRAFTS)))); } catch { /* the field still holds it */ }
+    },
+  };
+}
 
 /**
  * @param host the section; every part is found by its [data-ai] hook
@@ -60,20 +82,13 @@ export const aiClipClock = seconds => {
  * @param canRecord () => boolean, record (bookmarkId, button) => void: narrate the kept clip
  */
 export function createAiClips({ host, invoke, play, onKept, canRecord = () => false, record = () => {},
-  target = globalThis.window, storage = globalThis.sessionStorage, timers = globalThis, pollMs = 5000,
+  target = globalThis.window, storage = globalThis.localStorage, timers = globalThis, pollMs = 5000,
   still = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches, random = Math.random }) {
   const el = name => host.querySelector(`[data-ai="${name}"]`);
   const show = (name, on) => { el(name).hidden = !on; };
   let gameId = 0, status = null, busy = false, problem = '', dropped = null, shownId = '', pinned = '', watched = new Set(), timer = null, reads = 0;
   let motion = null, tick = 0, pattern = 0, words = [];
-
-  const drafts = () => { try { return JSON.parse(storage?.getItem(DRAFTS) || '{}') || {}; } catch { return {}; } };
-  function saveDraft(id, text) {
-    if (!id) return;
-    const all = drafts();
-    if (text) all[id] = text; else delete all[id];
-    try { storage?.setItem(DRAFTS, JSON.stringify(all)); } catch { /* the field still holds it */ }
-  }
+  const drafts = lessonDrafts(storage);
 
   const waiting = () => (status?.clips || []).filter(clip => clip.state === 'new');
   // The clip on screen stays put while another objective's search adds earlier ones.
@@ -115,7 +130,7 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
     if (clip && clip.id !== shownId) {
       el('clock').textContent = aiClipClock(clip.atS);
       el('objective').textContent = clip.objective;
-      el('note').value = drafts()[clip.id] || '';
+      el('note').value = drafts.get(clip.id);
       if (el('note').value) watched.add(clip.id);
     }
     // Watching comes first: until then it is the one bright button, and there is nothing to decide.
@@ -137,7 +152,9 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
       : searching() ? (status.waiting ? 'Waiting until you are out of champ select and your game.'
         : status.state === 'queued' ? 'Up next. It starts as soon as it can.' : aiClipStep(status))
         : dropped ? 'Skipped.'
-          : status.state === 'failed' ? aiClipProblem(status.reason)
+          // A plain failure names the search: a clip may just have been saved here, and that went well.
+          : status.state === 'failed' ? (status.reason !== 'failed' ? aiClipProblem(status.reason)
+            : more && status.clips?.length ? 'Not every learning objective could be searched.' : 'The search could not be completed.')
             : clip ? ''
               : status.state === 'done' ? RESULTS[status.reason] || 'You have been through every clip.'
                 : 'Finds the moments in this recording that match your learning objectives.';
@@ -183,14 +200,14 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
   // The decision itself is what moves on: the next clip plays without another click.
   function decided(clip, state) {
     clip.state = state;
-    saveDraft(clip.id, '');
+    drafts.set(clip.id, '');
     watch(current());
   }
   function keep(thenRecord) {
     const clip = current();
     if (!clip) return;
     return send('keep_ai_clip', { clipId: clip.id, note: el('note').value.trim() }, async reply => {
-      if (thenRecord) { clip.state = 'kept'; saveDraft(clip.id, ''); } else decided(clip, 'kept');
+      if (thenRecord) { clip.state = 'kept'; drafts.set(clip.id, ''); } else decided(clip, 'kept');
       await onKept(reply.bookmarkId);
       if (thenRecord) record(reply.bookmarkId, el('record'));
     });
@@ -212,7 +229,7 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
       for (const clip of status.clips) if (clip.id === id) clip.state = 'new';
     });
   });
-  el('note').addEventListener('input', () => saveDraft(shownId, el('note').value));
+  el('note').addEventListener('input', () => drafts.set(shownId, el('note').value));
   target?.addEventListener('revu:ai-clips-progress', event => {
     if (Number(event.detail?.gameId) === gameId) void read();
   });

@@ -21,18 +21,18 @@ const side = document.querySelector('.side');
 const pageLabels = { dashboard: 'Home', games: 'Match library', objectives: 'Learning objectives',
   patterns: 'Patterns', matchups: 'Matchup notes', tiltcheck: 'Tilt check', rules: 'Rules',
   settings: 'Settings', onboarding: 'Account', review: 'Match review', vodplayer: 'VOD review',
-  pregame: 'Before the match', ingame: 'Current match', manualentry: 'Add a game manually' };
+  pregame: 'Before the match', ingame: 'Current match', manualentry: 'Add a game manually', clips: 'AI clips' };
 
 // Map an iframe URL → the nav item id to light up. A page's file name matches the
 // rail's data-nav; the three objective sub-pages map to 'objectives'; manual entry,
 // review and the VOD player are reached from the Match library so they keep it lit;
-// the live surfaces (pregame/ingame) keep Home lit.
+// the live surfaces (pregame/ingame) and the AI clips, a step on Home, keep Home lit.
 function fileToNav(pathname) {
   const file = (pathname || '').split('/').pop().toLowerCase() || 'dashboard.html';
   if (file === '' || file === 'index.html' || file === 'dashboard.html') return 'dashboard';
   if (file.startsWith('objective')) return 'objectives'; // objectives / objectivegames / objectivenotes
   if (['manualentry.html', 'review.html', 'vodplayer.html'].includes(file)) return 'games';
-  if (['pregame.html', 'ingame.html'].includes(file)) return 'dashboard';
+  if (['pregame.html', 'ingame.html', 'clips.html'].includes(file)) return 'dashboard';
   return file.replace(/\.html$/, ''); // games.html → games, etc.
 }
 

@@ -76,6 +76,9 @@ test('the VOD and Patterns players attach their videos to the shared transport',
   const patternsBoot = patterns.slice(patterns.indexOf('async function boot()'));
   assert.match(patternsBoot, /_T = createTransport\(\{\s*video: \$\('m-video'\),/);
   assert.match(patternsBoot, /_T\.attachVideo\(/);
+  const clips = await read('clips.js');
+  assert.match(clips, /const video = \$\('clips-video'\);[\s\S]*const transport = createTransport\(\{\s*video,/);
+  assert.match(clips, /transport\.attachVideo\(/);
   const narration = await read('clip-narration.mjs');
   assert.match(narration, /const video = q\('video'\);/);
   assert.match(narration, /bindOutputSink\(video\)/);
@@ -93,6 +96,7 @@ test('every audible element in the app is one of the routed players', async () =
     assert.doesNotMatch(source, /new Audio\(|createElement\(\s*['"](?:audio|video)['"]/, `${name} creates an unrouted player`);
   }
   assert.deepEqual(found.sort(), [
+    'clips.html: class="pat-video" id="clips-video"',
     'patterns.html: class="pat-video" id="m-video"',
     'vodplayer.html: id="vp-video" class="vp-video"',
     'vodplayer.html: class="vp-nr-video"',

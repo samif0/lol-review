@@ -29,7 +29,9 @@ export function commandRequest(command, args = {}) {
 }
 
 export function snapshotMedia(command, value) {
-  if (!['get_vod', 'get_patterns'].includes(command)) return null;
+  if (!['get_vod', 'get_patterns', 'get_session_clips'].includes(command)) return null;
+  // A failed read names no recordings. The page keeps its clips then, so their grants stay too.
+  if (command === 'get_session_clips' && value?.errorText) return null;
   // Moments repeat their game's VOD; cap distinct files, not occurrences, so later
   // (saved) Patterns cards keep their grants.
   const paths = new Set();

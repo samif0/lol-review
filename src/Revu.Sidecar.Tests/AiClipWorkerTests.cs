@@ -14,13 +14,18 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
     private sealed class FakeServer : IAiClipClient
     {
         public AiClipAccess Access { get; set; } = new(true, true);
+        public Exception? AccessError { get; set; }
         public Exception? Error { get; set; }
+        /// <summary>The learning objective the AI gives no usable answer for.</summary>
+        public string? Unanswered { get; set; }
         public List<string> Asked { get; } = [];
 
-        public Task<AiClipAccess> GetAccessAsync(string token, CancellationToken ct) => Task.FromResult(Access);
+        public Task<AiClipAccess> GetAccessAsync(string token, CancellationToken ct) =>
+            AccessError is null ? Task.FromResult(Access) : throw AccessError;
         public Task<AiClipPlan> PlanAsync(string objective, string details, string role, int durationS, string token, CancellationToken ct)
         {
             lock (Asked) Asked.Add(objective);
+            if (objective == Unanswered) throw new AiClipException(AiClipErrorKind.NoAnswer, "422");
             return Error is null ? Task.FromResult(new AiClipPlan(true, false, "counts", 0, 350, 5, "best", 5)) : throw Error;
         }
         public Task<IReadOnlyList<double>> ScanAsync(AiClipGoal goal, IReadOnlyList<AiClipFrame> frames, IReadOnlyList<AiClipEvent> events,
@@ -92,9 +97,9 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
     }
 
-    private AiClipWorker NewWorker() => new(_store, _server, _frames, new AiClipFinder(_server, NullLogger<AiClipFinder>.Instance),
+    private AiClipWorker NewWorker(SidecarBackgroundWork? work = null) => new(_store, _server, _frames, new AiClipFinder(_server, NullLogger<AiClipFinder>.Instance),
         _scope.Games, _scope.Vod, _scope.Objectives, _scope.Evidence, _scope.ReviewDrafts, new GameEventsRepository(_scope.ConnectionFactory),
-        _clips, _scope.Config, () => Task.CompletedTask, () => _playing, new SidecarEventHub(), _work, NullLogger<AiClipWorker>.Instance)
+        _clips, _scope.Config, () => Task.CompletedTask, () => _playing, new SidecarEventHub(), work ?? _work, NullLogger<AiClipWorker>.Instance)
     {
         Settle = TimeSpan.Zero,
         PollEvery = TimeSpan.FromMilliseconds(10),
@@ -193,6 +198,53 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         Assert.Equal(["Track the jungler"], _server.Asked);
         Assert.Contains(_store.Get(GameId)!.Clips, c => c.Id == "old");
         Assert.Equal([_objectiveId, second], _store.Get(GameId)!.Finished());
+    }
+
+    [Fact]
+    public async Task AnObjectiveWithoutAnAnswer_CostsNoOther_AndIsAllThatIsSearchedAgain()
+    {
+        await AddObjectiveAsync("Track the jungler");
+        _server.Unanswered = "Trade when they miss";
+        _worker.Start();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+
+        var game = await WaitAsync(AiClipStatus.Failed);
+        Assert.Equal(("failed", 1), (game.Reason, (await _worker.GetStatusAsync(GameId, CancellationToken.None)).More));
+        Assert.Equal(["Track the jungler", "Track the jungler"], game.Clips.Select(c => c.Objective));
+
+        _server.Unanswered = null;
+        _server.Asked.Clear();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+
+        game = await WaitAsync(AiClipStatus.Done);
+        Assert.Equal(["Trade when they miss"], _server.Asked);
+        Assert.Equal((4, 2), (game.Clips.Count, game.Finished().Count));
+    }
+
+    [Fact]
+    public async Task AnObjectiveWithoutAnAnswer_IsNotForgotten_WhenTheAppClosesDuringTheNextOne()
+    {
+        await AddObjectiveAsync("Track the jungler");
+        _server.Unanswered = "Trade when they miss";
+        var reading = new TaskCompletionSource();
+        _frames.OnRead = ct => { reading.TrySetResult(); return Task.Delay(Timeout.Infinite, ct); };
+        _worker.Start();
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await _work.StopAsync(CancellationToken.None);
+        Assert.Equal(AiClipStatus.Running, _store.Get(GameId)!.Status);
+
+        _frames.OnRead = null;
+        _server.Asked.Clear();
+        var later = new SidecarBackgroundWork(NullLogger<SidecarBackgroundWork>.Instance);
+        var worker = NewWorker(later);
+        worker.Start();
+
+        var game = await WaitAsync(AiClipStatus.Failed);
+        Assert.Equal(["Track the jungler", "Trade when they miss"], _server.Asked);
+        Assert.Equal(("failed", 1), (game.Reason, (await worker.GetStatusAsync(GameId, CancellationToken.None)).More));
+        Assert.Equal(["Track the jungler", "Track the jungler"], game.Clips.Select(c => c.Objective));
+        await later.StopAsync(CancellationToken.None);
     }
 
     [Fact]
@@ -330,6 +382,21 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         _scope.Config.Current.RiotSessionToken = "";
         Assert.Equal("needs_login", (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
         Assert.False((await _worker.GetStatusAsync(GameId, CancellationToken.None)).Allowed);
+    }
+
+    [Theory]
+    [InlineData(AiClipErrorKind.Busy, "busy")]
+    [InlineData(AiClipErrorKind.NeedsLogin, "needs_login")]
+    public async Task Find_TellsAServerThatDidNotAnswer_FromOneThatSaidNo(AiClipErrorKind kind, string error)
+    {
+        _server.AccessError = new AiClipException(kind, "no answer");
+        Assert.Equal(error, (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
+        Assert.False((await _worker.GetStatusAsync(GameId, CancellationToken.None)).Allowed);
+
+        _server.AccessError = null;
+        _server.Access = new(false, true);
+        Assert.Equal("not_allowed", (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
+        Assert.Null(_store.Get(GameId));
     }
 
     [Fact]

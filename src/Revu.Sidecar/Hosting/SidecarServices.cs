@@ -136,6 +136,11 @@ public static class SidecarServices
 
         // AI clip finding: started by NarrationStartup only when not isolated.
         services.AddSingleton(sp => new AiClipStore(AppDataPaths.AiClipsPath, sp.GetRequiredService<ILogger<AiClipStore>>()));
+        services.AddSingleton(sp => new AiClipSessionReader(
+            sp.GetRequiredService<AiClipStore>(), sp.GetRequiredService<IGameHistoryQuery>(),
+            sp.GetRequiredService<IVodRepository>(), sp.GetRequiredService<IObjectivesRepository>(),
+            sp.GetRequiredService<ISessionLogRepository>(), sp.GetRequiredService<WriteServices>().Config,
+            sp.GetRequiredService<LcuLiveState>(), sp.GetRequiredService<ILogger<AiClipSessionReader>>()));
         services.AddSingleton(sp =>
         {
             var w = sp.GetRequiredService<WriteServices>();

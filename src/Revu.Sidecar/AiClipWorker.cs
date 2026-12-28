@@ -109,7 +109,10 @@ public sealed class AiClipWorker
     public async Task<Reply> FindAsync(long gameId, long? objectiveId, CancellationToken ct)
     {
         if (!(await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false)).SignedIn) return new(false, "needs_login");
-        var access = await AccessAsync(ct).ConfigureAwait(false);
+        AiClipAccess access;
+        // The player waits for this answer, and a server that gave none did not say no.
+        try { access = await AskAccessAsync(ct).ConfigureAwait(false); }
+        catch (AiClipException ex) { return new(false, CodeOf(ex.Kind)); }
         if (!access.Allowed) return new(false, "not_allowed");
         if (!access.On) return new(false, "unavailable");
         return await QueueAsync(gameId, objectiveId).ConfigureAwait(false);
@@ -189,23 +192,37 @@ public sealed class AiClipWorker
         return new(true);
     }
 
+    /// <summary>What this account may do. An unreachable server reads as not allowed.</summary>
     private async Task<AiClipAccess> AccessAsync(CancellationToken ct)
     {
-        var (signedIn, token) = await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false);
-        if (!signedIn) return new(false, false);
-        lock (_gate) if (_access is { } known && known.Token == token && known.Until > DateTime.UtcNow) return known.Access;
-        try
-        {
-            var access = await _client.GetAccessAsync(token, ct).ConfigureAwait(false);
-            lock (_gate) _access = (token, access, DateTime.UtcNow + AccessCacheFor);
-            return access;
-        }
+        try { return await AskAccessAsync(ct).ConfigureAwait(false); }
         catch (AiClipException ex)
         {
             _logger.LogDebug(ex, "AI clips: access could not be checked");
             return new(false, false);
         }
     }
+
+    private async Task<AiClipAccess> AskAccessAsync(CancellationToken ct)
+    {
+        var (signedIn, token) = await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false);
+        if (!signedIn) return new(false, false);
+        lock (_gate) if (_access is { } known && known.Token == token && known.Until > DateTime.UtcNow) return known.Access;
+        var access = await _client.GetAccessAsync(token, ct).ConfigureAwait(false);
+        lock (_gate) _access = (token, access, DateTime.UtcNow + AccessCacheFor);
+        return access;
+    }
+
+    /// <summary>The code the UI words.</summary>
+    private static string CodeOf(AiClipErrorKind kind) => kind switch
+    {
+        AiClipErrorKind.NeedsLogin => "needs_login",
+        AiClipErrorKind.NotAllowed => "not_allowed",
+        AiClipErrorKind.Quota => "quota",
+        AiClipErrorKind.Busy => "busy",
+        AiClipErrorKind.Unavailable => "unavailable",
+        _ => "failed",
+    };
 
     private async Task<Reply> QueueAsync(long gameId, long? objectiveId)
     {
@@ -272,6 +289,7 @@ public sealed class AiClipWorker
             await QuietAsync(stop.Token).ConfigureAwait(false);
             var todo = _store.Get(gameId)?.Remaining() ?? [];
             var results = new List<AiClipSearchResult>();
+            var missed = new List<long>();
             AiClipException? unanswered = null;
             for (var i = 0; i < todo.Count; i++)
             {
@@ -287,15 +305,16 @@ public sealed class AiClipWorker
                 if (title is not null)
                 {
                     try { result = await SearchAsync(run, i, todo.Count, stop.Token).ConfigureAwait(false); }
-                    catch (AiClipException ex) when (ex.Kind == AiClipErrorKind.NoAnswer) { unanswered = ex; }
+                    catch (AiClipException ex) when (ex.Kind == AiClipErrorKind.NoAnswer) { unanswered = ex; missed.Add(id); }
                     if (_store.Get(gameId)?.Status != AiClipStatus.Running) return;
                 }
                 if (result is not null) results.Add(result);
-                // Each objective's clips show as soon as it is done, and a restart goes on with the next one.
+                // Each objective's clips show as soon as it is done. A restart goes on with the next one, and then
+                // asks once more for those without an answer.
                 _store.Update(gameId, g => g is null || g.Status != AiClipStatus.Running ? null : g with
                 {
                     Attempts = 0,
-                    Todo = [.. todo.Skip(i + 1)],
+                    Todo = [.. todo.Skip(i + 1), .. missed],
                     Searched = result is null ? g.Finished() : [.. g.Finished().Append(id).Distinct()],
                     // This search's answer replaces what it left undecided last time.
                     Clips = result is null ? g.Clips : [.. g.Clips.Where(c => c.State != AiClipState.New || c.ObjectiveId != id)
@@ -303,7 +322,8 @@ public sealed class AiClipWorker
                 });
                 if (result is not null) _logger.LogInformation("AI clips: {Count} found for game {GameId}, objective {ObjectiveId}", result.Moments.Count, gameId, id);
             }
-            if (results.Count == 0 && unanswered is not null) throw unanswered;
+            // The clips found stay, and the next search only covers what is left.
+            if (unanswered is not null) throw unanswered;
             Finish(gameId, results.Count == 0 ? AiClipStatus.Failed : AiClipStatus.Done,
                 results.Count == 0 ? "no_objective"
                 : results.Any(r => r.Moments.Count > 0) ? ""
@@ -315,15 +335,7 @@ public sealed class AiClipWorker
         catch (AiClipException ex)
         {
             _logger.LogWarning("AI clips: game {GameId} stopped ({Kind}: {Message})", gameId, ex.Kind, ex.Message);
-            Finish(gameId, AiClipStatus.Failed, ex.Kind switch
-            {
-                AiClipErrorKind.NeedsLogin => "needs_login",
-                AiClipErrorKind.NotAllowed => "not_allowed",
-                AiClipErrorKind.Quota => "quota",
-                AiClipErrorKind.Busy => "busy",
-                AiClipErrorKind.Unavailable => "unavailable",
-                _ => "failed",
-            });
+            Finish(gameId, AiClipStatus.Failed, CodeOf(ex.Kind));
         }
         catch (Exception ex)
         {

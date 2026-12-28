@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Revu: AI clips</title>
+<script src="./nav-prepaint.js"></script>
+<script src="./framed.js"></script>
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./kit.css">
+<link rel="stylesheet" href="./patterns-player.css">
+<link rel="stylesheet" href="./clips.css">
+<link rel="stylesheet" href="./appearance.css">
+</head>
+<body class="clips-page">
+  <!-- Every AI clip of the last session, one after another (clip-walk.mjs). -->
+  <main class="shell" id="clips">
+    <header class="clips-head">
+      <h1 class="ui-title">AI clips</h1>
+      <p class="clips-summary" data-clips="summary">Loading…</p>
+      <div class="clips-missing">
+        <p class="clips-note" data-clips="missing" role="status" hidden></p>
+        <button class="ui-btn ui-btn-quiet" type="button" data-clips="find" data-action="find_clips" hidden>Find clips</button>
+        <button class="ui-btn ui-btn-quiet" type="button" data-clips="other" data-action="more_clips" hidden></button>
+      </div>
+    </header>
+
+    <div class="clips-error" data-clips="error" role="alert" hidden>
+      <p>Couldn't load your AI clips.</p>
+      <button class="ui-btn ui-btn-quiet" type="button" data-action="reload_clips">Try again</button>
+    </div>
+
+    <div class="clips-main" data-clips="main" hidden>
+      <!-- The pat- classes bring the player's box and its enlarged view (patterns-player.css). -->
+      <section class="pat-stage clips-stage" data-clips="stage" aria-label="Clip player">
+        <div class="pat-mstrip clips-strip">
+          <button class="pat-collapse ui-btn ui-btn-quiet" type="button" data-action="fullscreen">Back to your clips</button>
+        </div>
+        <div class="pat-surface pat-surface-playing">
+          <video class="pat-video" id="clips-video" preload="metadata" playsinline></video>
+        </div>
+        <div class="pat-transport" id="clips-transport"></div>
+      </section>
+
+      <div class="clips-side">
+        <section class="clips-card ui-raised" data-clips="card" aria-labelledby="clips-objective" hidden>
+          <h2 class="clips-title own-words" id="clips-objective" tabindex="-1" data-clips="objective"></h2>
+          <p class="clips-meta"><span data-clips="match"></span><span class="clips-result" data-clips="result"></span><span data-clips="day"></span><span class="ui-num" data-clips="clock"></span></p>
+          <button class="clips-watch ui-btn" type="button" data-clips="watch" data-action="watch_clip"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg><span data-clips="watch-label"></span></button>
+          <div class="clips-decide" data-clips="decide" hidden>
+            <div class="clips-words" data-clips="lesson">
+              <label class="clips-label" for="clips-lesson">What's the lesson?</label>
+              <textarea class="clips-lesson ui-field own-words" id="clips-lesson" data-clips="note" rows="3" maxlength="2000" placeholder="Optional"></textarea>
+            </div>
+            <div class="clips-actions">
+              <button class="ui-btn ui-btn-primary" type="button" data-clips="save" data-action="save_clip">Save clip</button>
+              <button class="ui-btn ui-btn-quiet" type="button" data-clips="skip" data-action="skip_clip">Skip</button>
+            </div>
+          </div>
+          <p class="clips-note" data-clips="outcome" hidden></p>
+          <a class="ui-link" data-clips="recording" href="games.html">Open the full recording</a>
+        </section>
+
+        <section class="clips-card ui-raised" data-clips="done" aria-labelledby="clips-done-title" hidden>
+          <h2 class="clips-title" id="clips-done-title" tabindex="-1" data-clips="done-title"></h2>
+          <p class="clips-meta" data-clips="done-text"></p>
+          <div class="clips-actions">
+            <button class="ui-btn ui-btn-primary" type="button" data-clips="more" data-action="more_clips" hidden></button>
+            <a class="ui-btn ui-btn-quiet" data-clips="home" href="dashboard.html">Back to Home</a>
+          </div>
+        </section>
+
+        <div class="clips-feedback">
+          <p class="clips-note" data-clips="message" role="status" hidden></p>
+          <button class="ui-link" type="button" data-clips="undo" data-action="undo_skip" hidden>Undo</button>
+        </div>
+
+        <section class="clips-listing" aria-labelledby="clips-list-h">
+          <div class="ui-sec"><h2 class="ui-h" id="clips-list-h">All clips</h2><span class="clips-count" data-clips="count"></span></div>
+          <div class="clips-list" data-clips="list"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <template id="tpl-clip-group">
+    <section class="clips-group"><h3 class="clips-group-h own-words"></h3><ol class="clips-rows"></ol></section>
+  </template>
+  <template id="tpl-clip-row">
+    <li><button class="ui-row clips-row" type="button" data-action="open_clip"><span class="clips-row-game"></span><span class="clips-row-state"></span><span class="clips-row-clock ui-num"></span></button></li>
+  </template>
+
+  <script type="module" src="./clips.js"></script>
+</body>
+</html>

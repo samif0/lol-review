@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aiClipClock, aiClipProblem, aiClipStep, createAiClips } from '../ui/ai-clips.mjs';
+import { aiClipClock, aiClipProblem, aiClipStep, createAiClips, lessonDrafts } from '../ui/ai-clips.mjs';
 
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
 const clip = (id, atS, state = 'new') => ({ id, atS, startS: atS - 15, endS: atS + 10, objective: 'Trade when they miss', state });
@@ -154,7 +154,7 @@ test('a game searched for one objective offers the others, and new clips never m
   assert.deepEqual([f.el('clock').textContent, f.el('count').textContent, f.el('find').hidden], ['3:20', '2 to look at', true]);
   f.page.reply = status({ state: 'failed', reason: 'quota', clips: [clip('b', 200)] });
   await f.panel.check(42);
-  assert.match(f.el('message').textContent, /limit is used up/, 'a failure shows beside the clips already found');
+  assert.match(f.el('message').textContent, /limit stopped this search/, 'a failure shows beside the clips already found');
 });
 
 test('undo brings back the clip that was skipped, not the next one', async () => {
@@ -184,7 +184,7 @@ test('saying it out loud keeps the clip, then opens the narration', async () => 
 
 test('results and failures are worded', async () => {
   for (const [over, text] of [[{ reason: 'none' }, /No clear moments/], [{ reason: 'not_visible' }, /can't show these objectives/],
-    [{ state: 'failed', reason: 'quota' }, /limit is used up/], [{ clips: [clip('a', 95, 'kept')] }, /been through every clip/]]) {
+    [{ state: 'failed', reason: 'quota' }, /^The daily AI clip limit stopped this search\. It resets every day at .*\d.*\.$/], [{ clips: [clip('a', 95, 'kept')] }, /been through every clip/]]) {
     const f = setup(status(over));
     await f.panel.check(42);
     assert.match(f.el('message').textContent, text);
@@ -192,4 +192,30 @@ test('results and failures are worded', async () => {
   }
   assert.equal(aiClipClock(754.6), '12:34');
   assert.equal(aiClipProblem('anything'), 'Something went wrong. Try again.');
+});
+
+test('a search that failed is worded as one, and saving a clip changes nothing about it', async () => {
+  const partly = (state, over) => status({ state: 'failed', reason: 'failed', more: 1, clips: [clip('a', 95, state)], ...over });
+  const said = async reply => { const f = setup(reply); await f.panel.check(42); return [f.el('message').textContent, f.el('find').textContent]; };
+  for (const state of ['new', 'kept']) {
+    assert.deepEqual(await said(partly(state)), ['Not every learning objective could be searched.', 'Search 1 more objective']);
+    // A second search of the whole game, which found clips for some of it.
+    assert.deepEqual(await said(partly(state, { more: 0 })), ['The search could not be completed.', 'Search again']);
+  }
+  assert.deepEqual(await said(partly('new', { clips: [] })), ['The search could not be completed.', 'Search 1 more objective']);
+});
+
+test('a typed lesson outlives a restart, and only the newest fifty are kept', () => {
+  const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
+  try {
+    for (let i = 1; i <= 52; i++) lessonDrafts().set(`clip-${i}`, `Lesson ${i}`);
+    const drafts = lessonDrafts();
+    assert.deepEqual([drafts.get('clip-2'), drafts.get('clip-3'), drafts.get('clip-52')], ['', 'Lesson 3', 'Lesson 52']);
+    drafts.set('clip-3', 'Changed');
+    drafts.set('clip-53', 'Newest');
+    assert.deepEqual([drafts.get('clip-3'), drafts.get('clip-4')], ['Changed', ''], 'the lesson written last goes last');
+    drafts.set('clip-3', '');
+    assert.equal(Object.keys(JSON.parse(saved.get('revu-ai-clip-lessons'))).length, 49);
+  } finally { delete globalThis.localStorage; }
 });

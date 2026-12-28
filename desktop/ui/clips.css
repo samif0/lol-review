@@ -1,0 +1,65 @@
+/* AI clips page (clips.html): the player on the left, and beside it the clip to decide on and the list
+   of all clips. Tokens only (appearance.css); buttons, fields, rows and the raised card come from kit.css.
+   The player's box and its enlarged view come from patterns-player.css, so the rules here on pat- classes
+   stay weaker than the enlarged ones there. */
+
+/* Header */
+.clips-head{margin-bottom:22px}
+.clips-summary{margin:6px 0 0;font-size:14px;line-height:1.5;color:var(--t2);font-variant-numeric:tabular-nums}
+.clips-missing{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:4px}
+.clips-note{margin:0;font-size:13px;line-height:1.5;color:var(--t3);font-variant-numeric:tabular-nums}
+.clips-note.is-error{color:var(--error)}
+.clips-error{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;font-size:14px;line-height:1.5;color:var(--error)}
+.clips-error p{margin:0}
+
+/* Layout */
+.clips-main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:28px;align-items:start}
+.clips-side{display:grid;gap:14px;min-width:0}
+
+/* Player: only the video sits in the dark well; the controls are quiet icon buttons under it */
+.clips-page .pat-stage{border:0;border-radius:0;background:transparent;scroll-margin:16px}
+.clips-page .pat-surface{height:auto;aspect-ratio:16/9;border:0;border-radius:var(--r-lg);background:var(--well)}
+.clips-page .pat-video{border-radius:0}
+.clips-page .clips-strip{display:none}
+.clips-page .pat-stage.pat-expanded .clips-strip{display:flex}
+.clips-page .pat-transport{padding:6px 0 0;border:0!important;border-radius:0!important;background:transparent!important}
+.clips-page .vp-transport{gap:8px 12px}
+.clips-page .vp-transport .tbtn{min-width:0;height:34px;padding:0 8px;gap:6px;color:var(--t2);
+  border-color:transparent!important;border-radius:var(--btn-radius)!important}
+.clips-page .vp-transport .tbtn.play{min-width:38px;color:var(--t1)}
+.clips-page .vp-transport kbd{min-width:18px;height:18px;font:500 11px/1 var(--f-data);color:var(--t3);background:transparent}
+.clips-page .vp-transport .ttime{font:500 13px/1.4 var(--f-num);font-variant-numeric:tabular-nums;color:var(--t1)}
+.clips-page .vp-transport .step{color:var(--t3);font-weight:400}
+.clips-page .vp-transport .tlabel{color:var(--t3)}
+.clips-page .vp-transport .vp-rate-sel{height:34px;min-width:68px;font-size:13px}
+
+/* The clip on screen */
+.clips-card{display:grid;gap:12px}
+.clips-title{margin:0;font:500 16px/1.4 var(--f-body);color:var(--t1);overflow-wrap:anywhere}
+.clips-meta{display:flex;flex-wrap:wrap;margin:-8px 0 0;font-size:13.5px;line-height:1.5;color:var(--t2);font-variant-numeric:tabular-nums}
+.clips-meta span:empty{display:none}
+.clips-meta span:not(:empty)~span:not(:empty)::before{content:'\00B7';margin:0 7px;color:var(--t3)}
+.clips-watch{width:100%}
+.clips-decide,.clips-words{display:grid;gap:10px}
+.clips-label{font:500 14px/1.4 var(--f-body);color:var(--t1)}
+.clips-lesson{min-height:84px}
+.clips-actions{display:flex;flex-wrap:wrap;gap:8px}
+.clips-card>.ui-link{justify-self:start}
+/* Its height is kept, so a message never moves the list. */
+.clips-feedback{display:flex;align-items:baseline;gap:10px;min-height:20px}
+
+/* Every clip, under its learning objective */
+.clips-count{font:400 12.5px/1.3 var(--f-body);color:var(--t3);font-variant-numeric:tabular-nums}
+.clips-list{position:relative;max-height:max(240px,calc(100vh - 610px));margin:0 -10px;padding:0 10px;overflow-y:auto}
+.clips-group-h{margin:0;padding:10px 0 4px;font:500 13.5px/1.4 var(--f-body);color:var(--t1);overflow-wrap:anywhere}
+.clips-rows{margin:0;padding:0;list-style:none}
+.clips-row{gap:10px;min-height:38px;padding:7px 10px;font-size:13.5px;line-height:1.4}
+.clips-row-game{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clips-row-state{font-size:12px;color:var(--t3)}
+.clips-row-clock{flex:none;color:var(--t2)}
+.clips-row.is-decided :is(.clips-row-game,.clips-row-clock){color:var(--t3)}
+
+@media(max-width:900px){
+  .clips-main{grid-template-columns:minmax(0,1fr)}
+  .clips-list{max-height:none}
+}
