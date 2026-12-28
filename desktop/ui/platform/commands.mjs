@@ -114,6 +114,8 @@ const definitions = {
   stop_vod_share: post("/api/vod-share/stop", { timeoutMs: 30_000 }),
   // AI clip finding: find answers at once and aiClipsProgress SSE events say when to re-read the status.
   get_ai_clips_status: get("/api/ai-clips/status", { gameId: 'integer' }),
+  // Every clip of the last session's games. The host grants those recordings to the page that asked.
+  get_session_clips: get("/api/ai-clips/session"),
   find_ai_clips: post("/api/ai-clips/find"),
   cancel_ai_clips: post("/api/ai-clips/cancel"),
   keep_ai_clip: post("/api/ai-clips/keep", { timeoutMs: 280_000 }),

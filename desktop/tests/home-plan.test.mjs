@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { leadView, pendingReviews, planHome, QUEUE_HREF, rowView, sessionState, sessionView, suggestedFocus, todayLine } from '../ui/home-plan.mjs';
+import { CLIPS_HREF, finishOpensClips, leadView, pendingReviews, planHome, QUEUE_HREF, rowView, sessionState, sessionView, suggestedFocus, todayLine } from '../ui/home-plan.mjs';
 
 // What Home says to do next: one step leads, the rest follow in order, and nothing is
 // listed twice.
@@ -10,6 +10,7 @@ const queue = (items, count = items.length) => ({ count, allReviewed: count === 
 const objectives = [{ id: 2, title: 'Ward the river' }, { id: 1, title: 'Plan every recall', isPriority: true }];
 const trend = { moments: 4, games: 3, title: 'Track the jungler', href: 'patterns.html?pattern=obj3' };
 const open = { sessionIntention: 'Trade when their spell is down', debriefRating: null };
+const clips = (extra = {}) => ({ waiting: 12, from: '5 games, for 3 learning objectives', earlier: false, over: true, ended: 0, searching: 0, missed: 0, ...extra });
 const kinds = (d, options) => planHome(d, options).map(step => step.kind);
 
 test('without a session: newest match, the rest of the queue, repeated mistakes, then a session', () => {
@@ -46,6 +47,55 @@ test('an open session leads, and reviews wait until after it', () => {
   assert.equal(sessionState({}), 'idle');
 });
 
+test('the last session\'s AI clips come first, and during a session right after it', () => {
+  const d = { unreviewed: queue([match(5), match(4), match(3)]), activeObjectives: objectives };
+  assert.deepEqual(kinds(d, { trend, clips: clips() }), ['clips', 'review', 'queue', 'patterns', 'session']);
+  assert.deepEqual(kinds({ ...d, unreviewed: queue([]) }, { clips: clips({ waiting: 1 }) }), ['clips', 'session']);
+  for (const carriedOver of [false, true]) {
+    assert.deepEqual(kinds({ ...d, intent: { ...open, carriedOver } }, { trend, clips: clips() }), ['session', 'clips', 'queue', 'patterns']);
+  }
+});
+
+test('while another game may follow, the AI clips are a row under the lead', () => {
+  const d = { unreviewed: queue([match(5), match(4), match(3)]), activeObjectives: objectives };
+  const between = clips({ over: false });
+  assert.deepEqual(kinds(d, { trend, clips: between }), ['review', 'clips', 'queue', 'patterns', 'session']);
+  assert.deepEqual(kinds({ ...d, unreviewed: queue([]) }, { clips: between }), ['session', 'clips']);
+  assert.deepEqual(kinds({ ...d, intent: open }, { clips: between }), ['session', 'clips', 'queue']);
+  assert.deepEqual(kinds(d, { clips: clips({ over: false, earlier: true }) }), ['review', 'queue', 'clips', 'session']);
+});
+
+test('AI clips of earlier games wait until the reviews are done', () => {
+  const d = { unreviewed: queue([match(5), match(4), match(3)]), activeObjectives: objectives };
+  const earlier = clips({ earlier: true });
+  assert.deepEqual(kinds(d, { trend, clips: earlier }), ['review', 'queue', 'clips', 'patterns', 'session']);
+  assert.deepEqual(kinds({ ...d, intent: open }, { trend, clips: earlier }), ['session', 'queue', 'clips', 'patterns']);
+  // They never lead: with the reviews done they follow whatever is next.
+  const done = { ...d, unreviewed: queue([]) };
+  assert.deepEqual(kinds(done, { clips: earlier }), ['session', 'clips']);
+  assert.deepEqual(kinds(done, { trend, clips: earlier }), ['patterns', 'clips', 'session']);
+  assert.deepEqual(kinds({ ...done, activeObjectives: [] }, { clips: earlier }), ['objective', 'clips', 'session']);
+});
+
+test('finishing a session goes on to its clips, and yesterday\'s does so only right after playing', () => {
+  const now = Date.UTC(2026, 11, 28, 5), hoursAgo = hours => now / 1000 - hours * 3600;
+  const today = { intent: open }, yesterday = { intent: { ...open, carriedOver: true } };
+  assert.equal(finishOpensClips(today, clips({ ended: hoursAgo(9) }), now), true);
+  assert.equal(finishOpensClips(yesterday, clips({ ended: hoursAgo(0.2) }), now), true, 'played past midnight');
+  assert.equal(finishOpensClips(yesterday, clips({ ended: hoursAgo(9) }), now), false, 'closed on the way into the next game');
+  for (const none of [null, clips({ waiting: 0, searching: 2 }), clips({ earlier: true })]) assert.equal(finishOpensClips(today, none, now), false);
+});
+
+test('a search with nothing to look at is a row after a session, and never the lead', () => {
+  const d = { unreviewed: queue([match(5), match(4), match(3)]), activeObjectives: objectives };
+  for (const search of [{ searching: 3 }, { missed: 2 }]) {
+    const none = clips({ waiting: 0, from: '', ...search });
+    assert.deepEqual(kinds(d, { trend, clips: none }), ['review', 'clips', 'queue', 'patterns', 'session']);
+    assert.deepEqual(kinds({ ...d, unreviewed: queue([]) }, { clips: none }), ['session', 'clips']);
+    assert.deepEqual(kinds({ ...d, intent: open }, { clips: none }), ['session', 'queue'], 'the open session comes first');
+  }
+});
+
 test('a player with no learning objectives is asked to choose one; a snapshot that says nothing is not', () => {
   assert.deepEqual(kinds({ unreviewed: queue([]), activeObjectives: [] }), ['objective', 'session']);
   assert.deepEqual(kinds({ unreviewed: queue([match(5)]), activeObjectives: [] }), ['review', 'objective', 'session']);
@@ -75,12 +125,18 @@ test('the lead names the match, its result and the objective to check, and can b
 });
 
 test('every other step has a title, one action and a page to open', () => {
-  const steps = [{ kind: 'queue', count: 2, games: [] }, { kind: 'patterns', trend }, { kind: 'objective' }];
+  const steps = [{ kind: 'clips', clips: clips() }, { kind: 'queue', count: 2, games: [] }, { kind: 'patterns', trend }, { kind: 'objective' }];
   assert.deepEqual(steps.map(step => { const v = leadView(step, {}); return [v.title, v.action, v.href, v.skipId]; }), [
+    ['Go through 12 AI clips', 'Watch them', CLIPS_HREF, ''],
     ['Review 2 matches', 'Open Match library', QUEUE_HREF, ''],
     ['Go over 4 repeated mistakes', 'Watch them', trend.href, ''],
     ['Choose one thing to practice', 'Add a learning objective', 'objectives.html', ''],
   ]);
+  const one = leadView({ kind: 'clips', clips: clips({ waiting: 1, from: '1 game, for 1 learning objective' }) }, {});
+  assert.deepEqual([one.title, one.action], ['Go through 1 AI clip', 'Watch it']);
+  assert.equal(one.why, 'From 1 game, for 1 learning objective.');
+  assert.equal(leadView({ kind: 'clips', clips: clips({ searching: 1 }) }, {}).why, 'From 5 games, for 3 learning objectives. 1 game is still being searched.');
+  assert.match(leadView({ kind: 'clips', clips: clips({ searching: 2 }) }, {}).why, /2 games are still being searched\.$/);
   assert.equal(leadView({ kind: 'patterns', trend: { ...trend, moments: 1, games: 0 } }, {}).title, 'Go over 1 repeated mistake');
   assert.doesNotMatch(leadView({ kind: 'patterns', trend: { ...trend, games: 0 } }, {}).why, /game/);
 });
@@ -94,6 +150,12 @@ test('rows name up to two matches and count the rest', () => {
   assert.equal(row([match(5), ashe], 2).sub, 'Jinx vs Caitlyn and Ashe vs Lucian');
   assert.equal(rowView({ kind: 'review', game: ashe }, { today: '2026-06-14' }).sub, 'Victory · 8 / 2 / 11 · 32:11 · Today');
   assert.equal(rowView({ kind: 'patterns', trend }).sub, 'Track the jungler, across 3 games');
+  assert.deepEqual(rowView({ kind: 'clips', clips: clips() }),
+    { icon: 'clips', title: 'Go through 12 AI clips', sub: 'From 5 games, for 3 learning objectives', href: CLIPS_HREF });
+  assert.deepEqual(rowView({ kind: 'clips', clips: clips({ waiting: 0, from: '', searching: 1 }) }),
+    { icon: 'clips', title: 'Finding AI clips', sub: 'Still looking through 1 game', href: CLIPS_HREF });
+  assert.deepEqual(rowView({ kind: 'clips', clips: clips({ waiting: 0, from: '', missed: 3 }) }),
+    { icon: 'clips', title: 'Find AI clips in 3 games', sub: 'Not fully searched yet', href: CLIPS_HREF });
 });
 
 test('the session speaks for its state', () => {

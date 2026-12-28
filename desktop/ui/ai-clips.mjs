@@ -53,6 +53,24 @@ export const aiClipClock = seconds => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
 
+// A clip can wait for days, so a lesson typed for it outlives a restart. Only the newest are kept.
+const KEPT_DRAFTS = 50;
+
+/** Lessons written but not saved yet, by clip id. The recording page and the AI clips page share them. */
+export function lessonDrafts(storage = globalThis.localStorage) {
+  const read = () => { try { return JSON.parse(storage?.getItem(DRAFTS) || '{}') || {}; } catch { return {}; } };
+  return {
+    get: id => read()[id] || '',
+    set(id, text) {
+      if (!id) return;
+      const all = read();
+      delete all[id];
+      if (text) all[id] = text;
+      try { storage?.setItem(DRAFTS, JSON.stringify(Object.fromEntries(Object.entries(all).slice(-KEPT_DRAFTS)))); } catch { /* the field still holds it */ }
+    },
+  };
+}
+
 /**
  * @param host the section; every part is found by its [data-ai] hook
  * @param play (startS, endS) => void: play that stretch of the recording
@@ -60,20 +78,13 @@ export const aiClipClock = seconds => {
  * @param canRecord () => boolean, record (bookmarkId, button) => void: narrate the kept clip
  */
 export function createAiClips({ host, invoke, play, onKept, canRecord = () => false, record = () => {},
-  target = globalThis.window, storage = globalThis.sessionStorage, timers = globalThis, pollMs = 5000,
+  target = globalThis.window, storage = globalThis.localStorage, timers = globalThis, pollMs = 5000,
   still = !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches, random = Math.random }) {
   const el = name => host.querySelector(`[data-ai="${name}"]`);
   const show = (name, on) => { el(name).hidden = !on; };
   let gameId = 0, status = null, busy = false, problem = '', dropped = null, shownId = '', pinned = '', watched = new Set(), timer = null, reads = 0;
   let motion = null, tick = 0, pattern = 0, words = [];
-
-  const drafts = () => { try { return JSON.parse(storage?.getItem(DRAFTS) || '{}') || {}; } catch { return {}; } };
-  function saveDraft(id, text) {
-    if (!id) return;
-    const all = drafts();
-    if (text) all[id] = text; else delete all[id];
-    try { storage?.setItem(DRAFTS, JSON.stringify(all)); } catch { /* the field still holds it */ }
-  }
+  const drafts = lessonDrafts(storage);
 
   const waiting = () => (status?.clips || []).filter(clip => clip.state === 'new');
   // The clip on screen stays put while another objective's search adds earlier ones.
@@ -115,7 +126,7 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
     if (clip && clip.id !== shownId) {
       el('clock').textContent = aiClipClock(clip.atS);
       el('objective').textContent = clip.objective;
-      el('note').value = drafts()[clip.id] || '';
+      el('note').value = drafts.get(clip.id);
       if (el('note').value) watched.add(clip.id);
     }
     // Watching comes first: until then it is the one bright button, and there is nothing to decide.
@@ -183,14 +194,14 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
   // The decision itself is what moves on: the next clip plays without another click.
   function decided(clip, state) {
     clip.state = state;
-    saveDraft(clip.id, '');
+    drafts.set(clip.id, '');
     watch(current());
   }
   function keep(thenRecord) {
     const clip = current();
     if (!clip) return;
     return send('keep_ai_clip', { clipId: clip.id, note: el('note').value.trim() }, async reply => {
-      if (thenRecord) { clip.state = 'kept'; saveDraft(clip.id, ''); } else decided(clip, 'kept');
+      if (thenRecord) { clip.state = 'kept'; drafts.set(clip.id, ''); } else decided(clip, 'kept');
       await onKept(reply.bookmarkId);
       if (thenRecord) record(reply.bookmarkId, el('record'));
     });
@@ -212,7 +223,7 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
       for (const clip of status.clips) if (clip.id === id) clip.state = 'new';
     });
   });
-  el('note').addEventListener('input', () => saveDraft(shownId, el('note').value));
+  el('note').addEventListener('input', () => drafts.set(shownId, el('note').value));
   target?.addEventListener('revu:ai-clips-progress', event => {
     if (Number(event.detail?.gameId) === gameId) void read();
   });

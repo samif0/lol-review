@@ -109,7 +109,10 @@ public sealed class AiClipWorker
     public async Task<Reply> FindAsync(long gameId, long? objectiveId, CancellationToken ct)
     {
         if (!(await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false)).SignedIn) return new(false, "needs_login");
-        var access = await AccessAsync(ct).ConfigureAwait(false);
+        AiClipAccess access;
+        // The player waits for this answer, and a server that gave none did not say no.
+        try { access = await AskAccessAsync(ct).ConfigureAwait(false); }
+        catch (AiClipException ex) { return new(false, CodeOf(ex.Kind)); }
         if (!access.Allowed) return new(false, "not_allowed");
         if (!access.On) return new(false, "unavailable");
         return await QueueAsync(gameId, objectiveId).ConfigureAwait(false);
@@ -189,23 +192,37 @@ public sealed class AiClipWorker
         return new(true);
     }
 
+    /// <summary>What this account may do. An unreachable server reads as not allowed.</summary>
     private async Task<AiClipAccess> AccessAsync(CancellationToken ct)
     {
-        var (signedIn, token) = await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false);
-        if (!signedIn) return new(false, false);
-        lock (_gate) if (_access is { } known && known.Token == token && known.Until > DateTime.UtcNow) return known.Access;
-        try
-        {
-            var access = await _client.GetAccessAsync(token, ct).ConfigureAwait(false);
-            lock (_gate) _access = (token, access, DateTime.UtcNow + AccessCacheFor);
-            return access;
-        }
+        try { return await AskAccessAsync(ct).ConfigureAwait(false); }
         catch (AiClipException ex)
         {
             _logger.LogDebug(ex, "AI clips: access could not be checked");
             return new(false, false);
         }
     }
+
+    private async Task<AiClipAccess> AskAccessAsync(CancellationToken ct)
+    {
+        var (signedIn, token) = await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false);
+        if (!signedIn) return new(false, false);
+        lock (_gate) if (_access is { } known && known.Token == token && known.Until > DateTime.UtcNow) return known.Access;
+        var access = await _client.GetAccessAsync(token, ct).ConfigureAwait(false);
+        lock (_gate) _access = (token, access, DateTime.UtcNow + AccessCacheFor);
+        return access;
+    }
+
+    /// <summary>The code the UI words.</summary>
+    private static string CodeOf(AiClipErrorKind kind) => kind switch
+    {
+        AiClipErrorKind.NeedsLogin => "needs_login",
+        AiClipErrorKind.NotAllowed => "not_allowed",
+        AiClipErrorKind.Quota => "quota",
+        AiClipErrorKind.Busy => "busy",
+        AiClipErrorKind.Unavailable => "unavailable",
+        _ => "failed",
+    };
 
     private async Task<Reply> QueueAsync(long gameId, long? objectiveId)
     {
@@ -315,15 +332,7 @@ public sealed class AiClipWorker
         catch (AiClipException ex)
         {
             _logger.LogWarning("AI clips: game {GameId} stopped ({Kind}: {Message})", gameId, ex.Kind, ex.Message);
-            Finish(gameId, AiClipStatus.Failed, ex.Kind switch
-            {
-                AiClipErrorKind.NeedsLogin => "needs_login",
-                AiClipErrorKind.NotAllowed => "not_allowed",
-                AiClipErrorKind.Quota => "quota",
-                AiClipErrorKind.Busy => "busy",
-                AiClipErrorKind.Unavailable => "unavailable",
-                _ => "failed",
-            });
+            Finish(gameId, AiClipStatus.Failed, CodeOf(ex.Kind));
         }
         catch (Exception ex)
         {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aiClipClock, aiClipProblem, aiClipStep, createAiClips } from '../ui/ai-clips.mjs';
+import { aiClipClock, aiClipProblem, aiClipStep, createAiClips, lessonDrafts } from '../ui/ai-clips.mjs';
 
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
 const clip = (id, atS, state = 'new') => ({ id, atS, startS: atS - 15, endS: atS + 10, objective: 'Trade when they miss', state });
@@ -192,4 +192,19 @@ test('results and failures are worded', async () => {
   }
   assert.equal(aiClipClock(754.6), '12:34');
   assert.equal(aiClipProblem('anything'), 'Something went wrong. Try again.');
+});
+
+test('a typed lesson outlives a restart, and only the newest fifty are kept', () => {
+  const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });
+  try {
+    for (let i = 1; i <= 52; i++) lessonDrafts().set(`clip-${i}`, `Lesson ${i}`);
+    const drafts = lessonDrafts();
+    assert.deepEqual([drafts.get('clip-2'), drafts.get('clip-3'), drafts.get('clip-52')], ['', 'Lesson 3', 'Lesson 52']);
+    drafts.set('clip-3', 'Changed');
+    drafts.set('clip-53', 'Newest');
+    assert.deepEqual([drafts.get('clip-3'), drafts.get('clip-4')], ['Changed', ''], 'the lesson written last goes last');
+    drafts.set('clip-3', '');
+    assert.equal(Object.keys(JSON.parse(saved.get('revu-ai-clip-lessons'))).length, 49);
+  } finally { delete globalThis.localStorage; }
 });

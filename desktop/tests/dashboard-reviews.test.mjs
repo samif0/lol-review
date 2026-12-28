@@ -63,7 +63,7 @@ function fixture(reply = async () => ({})) {
   class CustomEvent { constructor(type) { this.type = type; } }
   const context = vm.createContext({ document, window: scope, $, URLSearchParams, CustomEvent, ...homePlan,
     console: { error() {}, info() {} },
-    objectiveMetaText: () => '', registerLeaveGuard: () => ({}), mountJournalTakeaway: () => null, mountMissedGames: async () => null, watchPatternTrend: () => ({}),
+    objectiveMetaText: () => '', registerLeaveGuard: () => ({}), mountJournalTakeaway: () => null, mountMissedGames: async () => null, watchPatternTrend: () => ({}), watchSessionClips: () => ({}),
     show: (node, on) => { if (node) node.hidden = !on; },
     clear: node => { node.children = []; },
     tpl(name) {
@@ -74,7 +74,7 @@ function fixture(reply = async () => ({})) {
     readSnapshot: async (command, sample) => { requests.push({ command, sample }); return reply(); },
     getInvoke: async () => async (command, args) => { writes.push({ command, args: JSON.parse(JSON.stringify(args)) }); },
   });
-  vm.runInContext(`${source}\nglobalThis.hooks = { render, loadDashboard, onTrend };`, context);
+  vm.runInContext(`${source}\nglobalThis.hooks = { render, loadDashboard, onTrend, onClips };`, context);
   const rows = () => $('home-then-list').children.map(row => ({ title: row.querySelector('.home-step-t').textContent,
     sub: row.querySelector('.home-step-s').textContent, href: row.querySelector('.home-step').href, icon: row.querySelector('use').getAttribute('href') }));
   return { $, page, scope, rows, focused: () => document.activeElement, hooks: context.hooks, requests, writes, emit, announced,
@@ -198,6 +198,27 @@ test('an open session leads with its own actions and dates, and the reviews foll
   assert.equal(f.$('nextstep-cta').dataset.action, 'start_block');
   assert.equal(f.$('nextstep-cta').dataset.blockDate, undefined, 'Completing a session removes its old write target');
   assert.equal(f.$('home-next').hidden, false, 'the review leads again');
+});
+
+test('the session\'s AI clips lead Home as soon as they are found and the session is over', () => {
+  const f = fixture();
+  f.hooks.render(snapshot([pendingMatch]));
+  assert.equal(f.$('home-next-h').textContent, 'Review Qiyana vs Kindred');
+  f.hooks.onClips({ waiting: 0, from: '', earlier: false, over: true, searching: 3, missed: 0 });
+  assert.equal(f.$('home-next-h').textContent, 'Review Qiyana vs Kindred');
+  assert.deepEqual(f.rows(), [{ title: 'Finding AI clips', sub: 'Still looking through 3 games', href: 'clips.html', icon: '#home-i-clips' }]);
+  const found = { waiting: 12, from: '5 games, for 3 learning objectives', earlier: false, over: false, searching: 1, missed: 0 };
+  f.hooks.onClips(found);
+  assert.equal(f.$('home-next-h').textContent, 'Review Qiyana vs Kindred', 'the next game may be minutes away');
+  assert.deepEqual(f.rows().map(row => row.title), ['Go through 12 AI clips']);
+  f.hooks.onClips({ ...found, over: true });
+  assert.equal(f.$('home-next-h').textContent, 'Go through 12 AI clips');
+  assert.equal(f.$('home-next-go').href, 'clips.html');
+  assert.equal(f.$('home-next-skip').hidden, true);
+  assert.deepEqual(f.rows().map(row => row.title), ['Review Qiyana vs Kindred']);
+  f.hooks.onClips(null);
+  assert.equal(f.$('home-next-h').textContent, 'Review Qiyana vs Kindred');
+  assert.deepEqual(f.rows(), []);
 });
 
 test('a mistake trend joins the plan when it lands and leaves it when a game starts', () => {

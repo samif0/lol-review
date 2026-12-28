@@ -14,10 +14,12 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
     private sealed class FakeServer : IAiClipClient
     {
         public AiClipAccess Access { get; set; } = new(true, true);
+        public Exception? AccessError { get; set; }
         public Exception? Error { get; set; }
         public List<string> Asked { get; } = [];
 
-        public Task<AiClipAccess> GetAccessAsync(string token, CancellationToken ct) => Task.FromResult(Access);
+        public Task<AiClipAccess> GetAccessAsync(string token, CancellationToken ct) =>
+            AccessError is null ? Task.FromResult(Access) : throw AccessError;
         public Task<AiClipPlan> PlanAsync(string objective, string details, string role, int durationS, string token, CancellationToken ct)
         {
             lock (Asked) Asked.Add(objective);
@@ -330,6 +332,21 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         _scope.Config.Current.RiotSessionToken = "";
         Assert.Equal("needs_login", (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
         Assert.False((await _worker.GetStatusAsync(GameId, CancellationToken.None)).Allowed);
+    }
+
+    [Theory]
+    [InlineData(AiClipErrorKind.Busy, "busy")]
+    [InlineData(AiClipErrorKind.NeedsLogin, "needs_login")]
+    public async Task Find_TellsAServerThatDidNotAnswer_FromOneThatSaidNo(AiClipErrorKind kind, string error)
+    {
+        _server.AccessError = new AiClipException(kind, "no answer");
+        Assert.Equal(error, (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
+        Assert.False((await _worker.GetStatusAsync(GameId, CancellationToken.None)).Allowed);
+
+        _server.AccessError = null;
+        _server.Access = new(false, true);
+        Assert.Equal("not_allowed", (await _worker.FindAsync(GameId, null, CancellationToken.None)).Error);
+        Assert.Null(_store.Get(GameId));
     }
 
     [Fact]

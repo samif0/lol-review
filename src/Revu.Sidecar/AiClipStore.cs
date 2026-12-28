@@ -23,9 +23,10 @@ public sealed record AiClipSuggestion(string Id, long ObjectiveId, string Object
 /// <param name="ObjectiveId">The objective being searched, or the last one that was.</param>
 /// <param name="Todo">Objectives this search still has to go through, the current one first.</param>
 /// <param name="Searched">Objectives this game has been searched for.</param>
+/// <param name="StatusAt">When the status last changed; a decision on a clip leaves it alone. 0 when it was never noted.</param>
 public sealed record AiClipGame(long GameId, long ObjectiveId, string Objective, string Status, string Reason,
     int Attempts, long UpdatedAt, IReadOnlyList<AiClipSuggestion> Clips,
-    IReadOnlyList<long>? Todo = null, IReadOnlyList<long>? Searched = null)
+    IReadOnlyList<long>? Todo = null, IReadOnlyList<long>? Searched = null, long StatusAt = 0)
 {
     // 4.9.0 searched one objective per game and stored neither list.
     public IReadOnlyList<long> Remaining() => Todo ?? (AiClipStatus.IsActive(Status) ? [ObjectiveId] : []);
@@ -65,7 +66,8 @@ public sealed class AiClipStore(string path, ILogger<AiClipStore> logger, Func<l
             var before = games.Find(g => g.GameId == gameId);
             var after = change(before);
             if (after is null) return before;
-            after = after with { UpdatedAt = _now() };
+            var now = _now();
+            after = after with { UpdatedAt = now, StatusAt = before?.Status == after.Status ? before.StatusAt : now };
             games.RemoveAll(g => g.GameId == gameId);
             games.Add(after);
             Save([.. games.OrderByDescending(g => g.UpdatedAt).Take(MaxGames)]);

@@ -2780,9 +2780,9 @@ body :is(.set-danger-btn,.rv-deletebtn,.vp-clipdel-btn,.obj-act-danger,.mj-act-d
 /* Match results read the same on every page: the theme's result pair, always
    beside the W, L or result word so color is never the only cue. A remake is
    neither, so it reads as plain secondary text. */
-body :is(.grow-wl,.og-grow-wl,.home-review-result,.rv-res,.vp-result)[data-result="win"]{color:var(--result-win)}
-body :is(.grow-wl,.og-grow-wl,.home-review-result,.rv-res,.vp-result)[data-result="loss"]{color:var(--result-loss)}
-body :is(.grow-wl,.og-grow-wl,.home-review-result,.rv-res,.vp-result)[data-result="remake"]{color:var(--t3)}
+body :is(.grow-wl,.og-grow-wl,.home-review-result,.rv-res,.vp-result,.clips-result)[data-result="win"]{color:var(--result-win)}
+body :is(.grow-wl,.og-grow-wl,.home-review-result,.rv-res,.vp-result,.clips-result)[data-result="loss"]{color:var(--result-loss)}
+body :is(.grow-wl,.og-grow-wl,.home-review-result,.rv-res,.vp-result,.clips-result)[data-result="remake"]{color:var(--t3)}
 /* A button reporting a failure (copy, share) keeps the error color over the neutral button reset. */
 body :is(.mj-btn-last.err,.mj-act.err,.vp-share-btn.is-error){color:var(--error)!important}
 body :is(.vp-autoclip-btn,.vp-copy-btn,.vp-cinema-btn,.vp-mkstep-btn){font-size:12px}

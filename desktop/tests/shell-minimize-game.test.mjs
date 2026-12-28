@@ -7,14 +7,14 @@ import vm from 'node:vm';
 // live-event handler and the shared native window command.
 const outer = await readFile(new URL('../ui/shell-outer.js', import.meta.url), 'utf8');
 
-async function shellFor(config, { windowApi = true, page = 'dashboard.html', visibility = 'visible' } = {}) {
+async function shellFor(config, { windowApi = true, page = 'dashboard.html', visibility = 'visible', framed = {} } = {}) {
   const code = outer.slice(outer.indexOf('async function wireLiveAutoShow()'), outer.indexOf('\nwireLiveAutoShow();'));
   const calls = [], navigations = [];
   let callback;
   const win = { minimize: async () => { calls.push('minimize'); } };
   const context = vm.createContext({
     document: { visibilityState: visibility },
-    frame: { contentWindow: {} }, frameHas: name => name === page, frameGoto: target => navigations.push(target),
+    frame: { contentWindow: framed }, frameHas: name => name === page, frameGoto: target => navigations.push(target),
     getInvoke: async () => async command => { calls.push(command); if (config instanceof Error) throw config; return config; },
     getListen: async () => async (_name, listener) => { callback = listener; },
     getWindow: async () => windowApi ? win : null,
@@ -50,6 +50,17 @@ test('only the game-start transition minimizes: champ select and the reconnect r
   await shell.emit('liveState', { isGameInProgress: true });
   assert.ok(!shell.calls.includes('minimize'));
   assert.ok(!shell.calls.includes('get_config'));
+});
+
+test('champ select takes the place of the AI clips page, but never in the middle of a lesson', async () => {
+  const opened = async (page, framed) => {
+    const shell = await shellFor({}, { page, framed });
+    await shell.emit('champSelectStarted');
+    return shell.navigations;
+  };
+  assert.deepEqual(await opened('clips.html', {}), ['pregame.html'], 'it opens by itself after a session, and may stay open until the next one');
+  assert.deepEqual(await opened('clips.html', { __revuActiveWork: true }), []);
+  assert.deepEqual(await opened('review.html', {}), []);
 });
 
 test('a window closed to the tray or started hidden is never minimized, which would show it on the taskbar', async () => {

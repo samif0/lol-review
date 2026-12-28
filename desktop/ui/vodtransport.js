@@ -216,7 +216,9 @@ export function createTransport({
   // otherwise linger on the <video> and stack across clips.
   let _lastJump = null;
   let _lastErr = null;
+  let _autoplay = false; // the source that is loading starts by itself
   function clearLoadListeners() {
+    _autoplay = false;
     if (_lastJump) { video.removeEventListener('loadedmetadata', _lastJump); _lastJump = null; }
     if (_lastErr) { video.removeEventListener('error', _lastErr); _lastErr = null; }
   }
@@ -356,7 +358,11 @@ export function createTransport({
     },
 
     play() { video.play().catch(() => {}); },
-    pause() { video.pause(); },
+    // A source that is still loading is paused already, but it must not start by itself later.
+    pause() {
+      if (_autoplay) { _autoplay = false; setGlyph(playBtn, 'play'); }
+      video.pause();
+    },
     toggle() { video.paused ? api.play() : api.pause(); },
     setRate(n) {
       const requested = Number(n);
@@ -410,11 +416,15 @@ export function createTransport({
       // can't fire late against this clip (or stack across clips).
       clearLoadListeners();
       api.setTimeOrigin(gameTimeAtVideoStart);
+      _autoplay = autoplay;
+      // A new source stops the video without a pause event. One that plays on keeps the icon.
+      if (!autoplay) setGlyph(playBtn, 'play');
       video.src = assetUrl;
       const jump = () => {
         _lastJump = null; // fired → consumed
         try { api.seekTo(startSeconds); } catch (_) { /* ignore */ }
-        if (autoplay) api.play();
+        if (_autoplay) api.play();
+        _autoplay = false;
       };
       const err = onError ? (ev) => { _lastErr = null; onError(ev); } : null;
       _lastJump = jump;

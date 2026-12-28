@@ -6,7 +6,8 @@ import { mountMissedGames } from './missed-games.mjs';
 import { registerLeaveGuard } from './leave-guard.mjs';
 import { mountJournalTakeaway } from './journal-takeaway.mjs';
 import { watchPatternTrend } from './home-patterns.mjs';
-import { planHome, leadView, rowView, sessionView, sessionState, suggestedFocus, todayLine } from './home-plan.mjs';
+import { watchSessionClips } from './session-clips.mjs';
+import { CLIPS_HREF, finishOpensClips, planHome, leadView, rowView, sessionView, sessionState, suggestedFocus, todayLine } from './home-plan.mjs';
 
 // Revu Home: the one thing to do next, what follows it, and the last 30 days. The order
 // and the words come from home-plan.mjs; this file paints them and runs the composer that
@@ -352,6 +353,9 @@ async function submitFinish() {
     if (cta.dataset.blockDate) payload.date = cta.dataset.blockDate;
     await invoke('end_block', { payload });
     closeFinishEditor({ restoreFocus: false });
+    // A finished session goes on to its AI clips. Without any, Home says what is next.
+    if (_clipWatch) await soonEnough(_clipWatch.refresh());
+    if (finishOpensClips(_snapshot, _clips)) { window.location.href = CLIPS_HREF; return; }
     await loadDashboard();
     $('nextstep-input')?.focus();
   } catch (err) {
@@ -391,6 +395,7 @@ try { window.__revuStartSession = startSession; } catch (_) { /* non-window host
 
 // ── render: the next step and what follows ──────────────────────────────────
 let _trend = null;   // a mistake trend ready to review (home-patterns.mjs)
+let _clips = null;   // AI clips to go through (session-clips.mjs)
 
 function renderLead(step, d) {
   const isSession = step.kind === 'session';
@@ -432,7 +437,7 @@ function stepRow(step, d) {
 }
 
 function renderPlan(d) {
-  const [lead, ...then] = planHome(d, { trend: _trend });
+  const [lead, ...then] = planHome(d, { trend: _trend, clips: _clips });
   const sessionLeads = lead.kind === 'session';
   renderLead(lead, d);
   placeComposer(sessionLeads);
@@ -515,12 +520,12 @@ function honorIntentDeepLink(d) {
 // Electron waits for the sidecar to answer before it loads the shell, so a
 // failed load is a real error: show it rather than retrying.
 let _loading = false;
-let _firstTrend = null;   // boot's first pattern check, so the page paints once in its final order
+let _firstChecks = null;   // boot's first look for clips and mistakes, so the page paints once in its final order
 async function loadDashboard() {
   if (_loading) return;
   _loading = true;
   try {
-    const [d] = await Promise.all([fetchDashboard(), _firstTrend]);
+    const [d] = await Promise.all([fetchDashboard(), _firstChecks]);
     render(d);
   } catch (err) {
     renderError(err);
@@ -738,9 +743,15 @@ const missedGamesOptions = {
   },
 };
 
-// A mistake trend ready to review joins the plan. The first check is waited for, but never
-// long: a slow one adds its step when it lands.
-const TREND_WAIT_MS = 400;
+// AI clips to go through and a mistake trend ready to review join the plan. The first check is
+// waited for, but never long: a slow one adds its step when it lands.
+const CHECK_WAIT_MS = 400;
+let _clipWatch = null;
+const soonEnough = check => Promise.race([check, new Promise(resolve => setTimeout(resolve, CHECK_WAIT_MS))]);
+function onClips(clips) {
+  _clips = clips;
+  if (_snapshot) renderPlan(_snapshot);
+}
 function onTrend(trend) {
   _trend = trend;
   if (_snapshot) renderPlan(_snapshot);
@@ -750,7 +761,8 @@ function boot() {
   wireComposer();
   wireLeaving();
   _takeaway = mountJournalTakeaway(document, { readSnapshot });
-  _firstTrend = Promise.race([watchPatternTrend(onTrend).first, new Promise(resolve => setTimeout(resolve, TREND_WAIT_MS))]);
+  _clipWatch = watchSessionClips(onClips);
+  _firstChecks = soonEnough(Promise.all([_clipWatch.first, watchPatternTrend(onTrend).first]));
   void loadDashboard();
   void mountMissedGames(document, missedGamesOptions);
 }

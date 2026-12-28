@@ -61,6 +61,12 @@ test('only trusted main-frame IPC, command allowlist, and query encoding', () =>
   ['game.mp4', 'clips/a.mp4', 'clips/narrated/a_narrated.mp4', 'clips/b.mp4', 'clips/narrated/b_narrated.mp4']);
   assert.deepEqual(snapshotMedia('get_vod', { narration: { voicePath: 'narration/voice.webm', narratedClipPath: 7 } }), []);
   assert.equal(snapshotMedia('mix_clip_narration', { narration: { narratedClipPath: 'x.mp4' } }), null);
+  // The session's clips play from each game's own recording; a game without one grants nothing.
+  assert.deepEqual(snapshotMedia('get_session_clips', { games: [{ gameId: 2, vodPath: 'two.mp4' }, { gameId: 1, vodPath: null }],
+    clips: [{ id: 'a', gameId: 2, objective: 'C:\\not-a-path.mp4' }] }), ['two.mp4']);
+  // A failed read leaves the clips on screen, so it takes no recording away either.
+  assert.equal(snapshotMedia('get_session_clips', { games: [], clips: [], errorText: "Couldn't load your AI clips." }), null);
+  assert.deepEqual(snapshotMedia('get_session_clips', { games: [], clips: [], errorText: '' }), []);
 });
 test('the media grant cap counts distinct files, so late saved moments keep their video', () => {
   // 600 moments of one game's VOD plus a saved card at the end: occurrences exceed 512, files do not.

@@ -1,0 +1,26 @@
+{
+  "games": [
+    {"gameId": 90105, "championName": "Orianna", "enemyChampion": "Syndra", "win": true, "datePlayed": "Jun 14, 22:31", "endedAt": 1781492940, "inSession": true, "vodPath": "C:\\Recordings\\90105.mp4", "gameTimeAtVideoStart": 0, "search": "done", "reason": ""},
+    {"gameId": 90104, "championName": "Ahri", "enemyChampion": "Viktor", "win": false, "datePlayed": "Jun 14, 21:48", "endedAt": 1781490300, "inSession": true, "vodPath": "C:\\Recordings\\90104.mp4", "gameTimeAtVideoStart": 0, "search": "running", "reason": ""},
+    {"gameId": 90103, "championName": "Orianna", "enemyChampion": "Azir", "win": true, "datePlayed": "Jun 14, 21:02", "endedAt": 1781487720, "inSession": true, "vodPath": "C:\\Recordings\\90103.mp4", "gameTimeAtVideoStart": 0, "search": "done", "reason": ""},
+    {"gameId": 90102, "championName": "Syndra", "enemyChampion": "Orianna", "win": false, "datePlayed": "Jun 14, 20:15", "endedAt": 1781484960, "inSession": true, "vodPath": "C:\\Recordings\\90102.mp4", "gameTimeAtVideoStart": 0, "search": "done", "reason": ""},
+    {"gameId": 90101, "championName": "Orianna", "enemyChampion": "Hwei", "win": true, "datePlayed": "Jun 14, 19:30", "endedAt": 1781482140, "inSession": true, "vodPath": "C:\\Recordings\\90101.mp4", "gameTimeAtVideoStart": 0, "search": "done", "reason": ""},
+    {"gameId": 90088, "championName": "Ahri", "enemyChampion": "Zed", "win": false, "datePlayed": "Jun 12, 20:07", "endedAt": 1781311800, "inSession": false, "vodPath": "C:\\Recordings\\90088.mp4", "gameTimeAtVideoStart": 0, "search": "done", "reason": ""}
+  ],
+  "clips": [
+    {"id": "sample-1", "gameId": 90101, "objectiveId": 1, "objective": "Crash the wave before every recall", "atS": 402, "startS": 387, "endS": 412, "state": "kept"},
+    {"id": "sample-2", "gameId": 90101, "objectiveId": 1, "objective": "Crash the wave before every recall", "atS": 718, "startS": 703, "endS": 728, "state": "new"},
+    {"id": "sample-3", "gameId": 90102, "objectiveId": 1, "objective": "Crash the wave before every recall", "atS": 655, "startS": 640, "endS": 665, "state": "new"},
+    {"id": "sample-4", "gameId": 90103, "objectiveId": 1, "objective": "Crash the wave before every recall", "atS": 981, "startS": 966, "endS": 991, "state": "new"},
+    {"id": "sample-5", "gameId": 90101, "objectiveId": 2, "objective": "Track the enemy jungler", "atS": 233, "startS": 218, "endS": 243, "state": "dropped"},
+    {"id": "sample-6", "gameId": 90103, "objectiveId": 2, "objective": "Track the enemy jungler", "atS": 515, "startS": 500, "endS": 525, "state": "new"},
+    {"id": "sample-7", "gameId": 90105, "objectiveId": 2, "objective": "Track the enemy jungler", "atS": 1290, "startS": 1275, "endS": 1300, "state": "new"},
+    {"id": "sample-8", "gameId": 90102, "objectiveId": 3, "objective": "Hold my shockwave for a second target", "atS": 1544, "startS": 1529, "endS": 1554, "state": "new"},
+    {"id": "sample-9", "gameId": 90105, "objectiveId": 3, "objective": "Hold my shockwave for a second target", "atS": 1012, "startS": 997, "endS": 1022, "state": "new"},
+    {"id": "sample-10", "gameId": 90105, "objectiveId": 3, "objective": "Hold my shockwave for a second target", "atS": 1498, "startS": 1483, "endS": 1508, "state": "new"},
+    {"id": "sample-11", "gameId": 90088, "objectiveId": 2, "objective": "Track the enemy jungler", "atS": 367, "startS": 352, "endS": 377, "state": "new"}
+  ],
+  "playing": false,
+  "over": true,
+  "errorText": ""
+}

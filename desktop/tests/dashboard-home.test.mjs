@@ -63,7 +63,7 @@ function fixture(reply, { confirm = () => true, search = '' } = {}) {
     show: (node, on) => { if (node) node.hidden = !on; },
     clear: node => { node.children = []; },
     tpl(name) { const node = element(); for (const s of name === 'tpl-step' ? ['.home-step', 'use', '.home-step-t', '.home-step-s'] : ['.k', '.v', '.s']) node.selectors.set(s, element()); return node; },
-    watchPatternTrend: () => ({}),
+    watchPatternTrend: () => ({}), watchSessionClips: () => ({}), setTimeout: () => 0,
     objectiveMetaText: () => '',
     registerLeaveGuard: () => ({ beforeNavigate: async () => true }),
     mountJournalTakeaway: () => null,
@@ -72,7 +72,7 @@ function fixture(reply, { confirm = () => true, search = '' } = {}) {
     getInvoke: async () => async (command, args) => { writes.push({ command, args: JSON.parse(JSON.stringify(args)) }); },
   });
   vm.runInContext(`${source}\nglobalThis.hooks = { render, loadDashboard, submitIntent, toggleCoach, chooseObjective,
-    openFinishEditor, submitFinish, hasActiveWork, composerDirty };`, context);
+    openFinishEditor, submitFinish, hasActiveWork, composerDirty, onClips, follow: watch => { _clipWatch = watch; } };`, context);
   return { $, page, scope, hooks: context.hooks, requests, writes, questions, events, queries, end, get focused() { return focused; },
     click: async target => { for (const handler of listeners.get('click') || []) await handler({ target, preventDefault() {} }); } };
 }
@@ -233,6 +233,41 @@ test('Finish session asks for a rating, then sends it with the note and the sess
   assert.equal(f.$('nextstep-finish').hidden, true);
   assert.equal(f.scope.__revuActiveWork, false);
   assert.equal(f.$('nextstep-cta').dataset.action, 'start_block');
+});
+
+test('Finish session goes on to the session\'s AI clips, and stays on Home when there are none to look at', async () => {
+  const ended = Math.floor(Date.now() / 1000) - 600;
+  const clips = { waiting: 12, from: '5 games, for 3 learning objectives', earlier: false, over: false, ended, searching: 0, missed: 0 };
+  for (const [found, href, reads, carriedOver = false] of [[clips, 'clips.html', 1], [{ ...clips, earlier: true }, 'dashboard.html', 2],
+    [{ ...clips, waiting: 0, from: '', over: true, searching: 2 }, 'dashboard.html', 2], [null, 'dashboard.html', 2],
+    // After midnight the session is yesterday's. Later on it is closed on the way into the next game.
+    [clips, 'clips.html', 1, true], [{ ...clips, over: true, ended: ended - 8 * 3600 }, 'dashboard.html', 2, true]]) {
+    const f = fixture(() => ({ intent: { ...running, carriedOver } }));
+    await f.hooks.loadDashboard();
+    f.hooks.onClips(found);
+    f.hooks.openFinishEditor();
+    f.queries.set('#nextstep-rate input:checked', { value: '7' });
+    await f.hooks.submitFinish();
+    assert.deepEqual(f.writes.map(({ command }) => command), ['end_block'], 'the session is finished first');
+    assert.deepEqual([f.scope.location.href, f.requests.length], [href, reads], JSON.stringify(found));
+    assert.equal(f.scope.__revuActiveWork, false, 'nothing holds the player on Home');
+  }
+  assert.match(source, /_clipWatch = watchSessionClips\(onClips\);/);
+});
+
+test('Finish session looks for clips once more, and Home shows what that finds', async () => {
+  const nothing = { waiting: 0, from: '', earlier: false, over: true, ended: 0, searching: 0, missed: 2 };
+  const f = fixture(() => ({ intent: { ...running, carriedOver: false } }));
+  await f.hooks.loadDashboard();
+  const order = [];
+  // Between two games Home says nothing about searches that stopped. The end of the session is their moment.
+  f.hooks.follow({ refresh: async () => { order.push(f.writes.length); f.hooks.onClips(nothing); } });
+  f.hooks.openFinishEditor();
+  f.queries.set('#nextstep-rate input:checked', { value: '7' });
+  await f.hooks.submitFinish();
+  assert.deepEqual([order, f.scope.location.href, f.requests.length], [[1], 'dashboard.html', 2]);
+  // A read that hangs does not hold the player: the timer goes first.
+  assert.match(source, /if \(_clipWatch\) await soonEnough\(_clipWatch\.refresh\(\)\);/);
 });
 
 test('the sidebar\'s Start a session and ?intent=startblock focus the composer without reloading it', async () => {

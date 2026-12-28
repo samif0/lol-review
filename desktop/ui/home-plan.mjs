@@ -1,16 +1,20 @@
 import { relativeDay } from './journal-takeaway.mjs';
 
-// What Home says to do next. planHome turns the get_dashboard snapshot (and a mistake
-// trend ready to review, from home-patterns.mjs) into an ordered list of steps: the first
-// one leads the page, the rest follow under "After that". Everything here is pure, so the
-// order and the words are tested without a page. app.js paints the result.
+// What Home says to do next. planHome turns the get_dashboard snapshot (with the session's
+// AI clips from session-clips.mjs, and a mistake trend ready to review from home-patterns.mjs)
+// into an ordered list of steps: the first one leads the page, the rest follow under "After
+// that". Everything here is pure, so the order and the words are tested without a page.
+// app.js paints the result.
 //
-//   A session is open   finish it (left over from yesterday) or play it, then reviews
-//   Otherwise           newest match to review, the rest of the queue, repeated mistakes,
-//                       a learning objective when there is none, then a new session
+//   A session is open   finish it (left over from yesterday) or play it, then its AI clips,
+//                       reviews and repeated mistakes
+//   Otherwise           the last session's AI clips once the player has stopped playing (a row
+//                       under the lead until then), newest match to review, the rest of the
+//                       queue, clips of earlier games (never the lead), repeated mistakes, a
+//                       learning objective when there is none, then a new session
 
 const text = value => (typeof value === 'string' ? value.trim() : '');
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export const matchupOf = g => {
   const champ = g?.championName || 'Game';
@@ -18,12 +22,25 @@ export const matchupOf = g => {
 };
 export const reviewHref = g => `review.html?gameId=${encodeURIComponent(g.gameId)}`;
 export const QUEUE_HREF = 'games.html?view=queue';
+export const CLIPS_HREF = 'clips.html';
 
 /** 'idle', 'running' (today's open session) or 'carried' (yesterday's, never finished). */
 export function sessionState(d) {
   const intent = d?.intent || {};
   if (!intent.sessionIntention || intent.debriefRating != null) return 'idle';
   return intent.carriedOver ? 'carried' : 'running';
+}
+
+// Playing past midnight leaves yesterday's session open. A break this long starts another one (AiClipSessionReader.Break).
+const BREAK_S = 3 * 3600;
+
+/**
+ * Whether finishing the session goes on to its AI clips. Yesterday's does so only right after playing: later on
+ * players close it to queue again, and Home says what is next.
+ */
+export function finishOpensClips(d, clips, now = Date.now()) {
+  if (!(clips?.waiting > 0) || clips.earlier) return false;
+  return sessionState(d) === 'running' || now / 1000 - clips.ended < BREAK_S;
 }
 
 /**
@@ -46,29 +63,38 @@ export function suggestedFocus(d) {
   return text((objectives.find(o => o.isPriority) || objectives[0])?.title).slice(0, 120);
 }
 
-/** Every step in order. Steps: session {state}, review {game}, queue {games, count}, patterns {trend}, objective. */
-export function planHome(d, { trend = null } = {}) {
+/**
+ * Every step in order. Steps: session {state}, clips {clips}, review {game}, queue {games, count},
+ * patterns {trend}, objective.
+ */
+export function planHome(d, { trend = null, clips = null } = {}) {
   const state = sessionState(d);
   const session = { kind: 'session', state };
   const { count, games } = pendingReviews(d);
+  // The last session's clips go first, while its games are fresh; clips of earlier games wait for the reviews.
+  const clipStep = { kind: 'clips', clips };
+  const found = clips?.waiting > 0, fresh = found && !clips.earlier;
   const steps = [];
+  if (state !== 'idle') steps.push(session);
+  if (fresh && (clips.over || state !== 'idle')) steps.push(clipStep);
   if (state === 'idle') {
     // The newest match stands alone, so it can lead; the rest of the queue is one step.
     if (games.length) steps.push({ kind: 'review', game: games[0] });
     const rest = games.slice(1), left = count - (games.length ? 1 : 0);
     if (left === 1 && rest.length) steps.push({ kind: 'review', game: rest[0] });
     else if (left > 0) steps.push({ kind: 'queue', games: rest, count: left, more: games.length > 0 });
-  } else {
-    steps.push(session);
-    if (count === 1 && games.length) steps.push({ kind: 'review', game: games[0] });
-    else if (count > 0) steps.push({ kind: 'queue', games, count, more: false });
-  }
+  } else if (count === 1 && games.length) steps.push({ kind: 'review', game: games[0] });
+  else if (count > 0) steps.push({ kind: 'queue', games, count, more: false });
+  const reviewed = steps.length;
   if (trend) steps.push({ kind: 'patterns', trend });
   if (state === 'idle') {
     // An absent list means the snapshot said nothing about objectives, not that there are none.
     if (Array.isArray(d?.activeObjectives) && !d.activeObjectives.length) steps.push({ kind: 'objective' });
     steps.push(session);
+    // While another game may follow, or before anything was found, the clips are a row and never the lead.
+    if (clips && (fresh ? !clips.over : !found)) steps.splice(1, 0, clipStep);
   }
+  if (found && clips.earlier) steps.splice(Math.max(1, reviewed), 0, clipStep);
   return steps;
 }
 
@@ -96,6 +122,12 @@ export function leadView(step, d) {
       focusLabel: focus ? 'Learning objective: ' : '', focus, why: '', action: 'Review match', href: reviewHref(step.game), skipId: String(step.game.gameId), skipName: matchupOf(step.game) };
   }
   const plain = { result: { word: '', key: '' }, meta: '', focusLabel: '', focus: '', skipId: '', skipName: '' };
+  if (step.kind === 'clips') {
+    const { waiting, from, searching } = step.clips;
+    return { ...plain, title: `Go through ${plural(waiting, 'AI clip')}`,
+      why: `From ${from}.${searching ? ` ${plural(searching, 'game')} ${searching === 1 ? 'is' : 'are'} still being searched.` : ''}`,
+      action: waiting === 1 ? 'Watch it' : 'Watch them', href: CLIPS_HREF };
+  }
   if (step.kind === 'queue') {
     return { ...plain, title: `Review ${plural(step.count, 'match', 'matches')}`, why: 'They are waiting in your Match library.',
       action: 'Open Match library', href: QUEUE_HREF };
@@ -123,6 +155,13 @@ export function rowView(step, d) {
     const list = others > 0 ? [...named, `${others} more`] : named;
     const sub = named.length ? (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]) : 'In your Match library';
     return { icon: 'review', title: `Review ${step.count} ${step.more ? 'more ' : ''}${step.count === 1 ? 'match' : 'matches'}`, sub, href: QUEUE_HREF };
+  }
+  if (step.kind === 'clips') {
+    const { waiting, from, searching, missed } = step.clips;
+    const [title, sub] = waiting ? [`Go through ${plural(waiting, 'AI clip')}`, `From ${from}`]
+      : searching ? ['Finding AI clips', `Still looking through ${plural(searching, 'game')}`]
+      : [`Find AI clips in ${plural(missed, 'game')}`, 'Not fully searched yet'];
+    return { icon: 'clips', title, sub, href: CLIPS_HREF };
   }
   if (step.kind === 'patterns') {
     return { icon: 'patterns', title: `Go over ${plural(step.trend.moments, 'repeated mistake')}`,

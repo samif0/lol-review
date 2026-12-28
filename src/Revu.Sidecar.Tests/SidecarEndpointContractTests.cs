@@ -281,6 +281,7 @@ public sealed class SidecarEndpointContractTests
     // Captured from the pre-extraction Program, minus the routes retired with their
     // renderer commands. Practice diagnostics are opt-in and absent here.
     private const string ExpectedRoutes = """
+        GET /api/ai-clips/session
         GET /api/ai-clips/status
         GET /api/auth/status
         GET /api/config

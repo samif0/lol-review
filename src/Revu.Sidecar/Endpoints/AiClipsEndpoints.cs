@@ -17,6 +17,13 @@ public static partial class SidecarEndpoints
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Results.StatusCode(499); }
         });
 
+        // GET /api/ai-clips/session: every clip of the last session's games, for all objectives, in order.
+        app.MapGet("/api/ai-clips/session", async (AiClipSessionReader reader, CancellationToken ct) =>
+        {
+            try { return Results.Json(await reader.ReadAsync(ct), jsonOptions); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return Results.StatusCode(499); }
+        });
+
         // POST /api/ai-clips/find { gameId, objectiveId? }: queues a search and returns at once.
         app.MapPost("/api/ai-clips/find", async (AiClipsFindBody body, AiClipWorker worker, CancellationToken ct) =>
             body is null || body.GameId <= 0
