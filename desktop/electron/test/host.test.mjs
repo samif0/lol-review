@@ -64,6 +64,8 @@ test('only trusted main-frame IPC, command allowlist, and query encoding', () =>
   // The session's clips play from each game's own recording; a game without one grants nothing.
   assert.deepEqual(snapshotMedia('get_session_clips', { games: [{ gameId: 2, vodPath: 'two.mp4' }, { gameId: 1, vodPath: null }],
     clips: [{ id: 'a', gameId: 2, objective: 'C:\\not-a-path.mp4' }] }), ['two.mp4']);
+  // Home only counts the clips. Its reads can overlap, so they grant nothing.
+  assert.equal(snapshotMedia('check_session_clips', { games: [{ gameId: 2, vodPath: 'two.mp4' }], clips: [] }), null);
   // A failed read leaves the clips on screen, so it takes no recording away either.
   assert.equal(snapshotMedia('get_session_clips', { games: [], clips: [], errorText: "Couldn't load your AI clips." }), null);
   assert.deepEqual(snapshotMedia('get_session_clips', { games: [], clips: [], errorText: '' }), []);

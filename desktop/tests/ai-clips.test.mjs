@@ -194,6 +194,17 @@ test('results and failures are worded', async () => {
   assert.equal(aiClipProblem('anything'), 'Something went wrong. Try again.');
 });
 
+test('an objective that could not be searched is no failure of the clips beside it', async () => {
+  const partly = (state, over) => status({ state: 'failed', reason: 'failed', more: 1, clips: [clip('a', 95, state)], ...over });
+  const said = async reply => { const f = setup(reply); await f.panel.check(42); return [f.el('message').textContent, f.el('find').textContent]; };
+  for (const state of ['new', 'kept']) {
+    assert.deepEqual(await said(partly(state)), ['Not every learning objective could be searched.', 'Search 1 more objective']);
+  }
+  // Without clips, or with nothing left to search but the whole game again, it is the search that failed.
+  assert.deepEqual(await said(partly('new', { clips: [] })), [aiClipProblem('failed'), 'Search 1 more objective']);
+  assert.deepEqual(await said(partly('kept', { more: 0 })), [aiClipProblem('failed'), 'Search again']);
+});
+
 test('a typed lesson outlives a restart, and only the newest fifty are kept', () => {
   const saved = new Map(), storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true });

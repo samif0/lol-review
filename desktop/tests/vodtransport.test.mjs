@@ -97,7 +97,8 @@ function fixture(t, modalExpand = true) {
   const video = new Element('video', surface);
   Object.assign(video, {
     src: 'test-video', currentTime: 0, duration: 60, muted: false, volume: 1, playbackRate: 1, paused: true,
-    pause() { this.paused = true; this.emit('pause'); },
+    // Like a real video, pausing twice sends one event.
+    pause() { if (this.paused) return; this.paused = true; this.emit('pause'); },
     async play() { this.paused = false; this.emit('play'); },
     load() {},
   });

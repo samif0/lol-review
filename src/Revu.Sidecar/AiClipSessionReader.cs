@@ -44,6 +44,8 @@ public sealed class AiClipSessionReader(
     internal static readonly TimeSpan OfferFor = TimeSpan.FromDays(3);
     /// <summary>A game's search starts by itself once its recording is saved, well within this time after the game.</summary>
     internal static readonly TimeSpan SoonFor = TimeSpan.FromMinutes(10);
+    /// <summary>The worker looks at a recording once, half a minute after it was saved. After this it has.</summary>
+    internal static readonly TimeSpan LookedAtWithin = TimeSpan.FromMinutes(2);
     // More than anyone plays in that time.
     private const int MaxGames = 60;
 
@@ -138,8 +140,11 @@ public sealed class AiClipSessionReader(
         if (wanted.All(o => search?.Finished().Contains(o.Id) == true)) return AiClipStatus.Done;
         if (search is not null) return search.Status;
         if (!startsAlone) return "";
-        if (now.ToUnixTimeSeconds() - EndOf(game) < (long)SoonFor.TotalSeconds) return AiClipSessionGameDto.Soon;
-        return recorded ? AiClipSessionGameDto.Missed : "";
+        if (now.ToUnixTimeSeconds() - EndOf(game) >= (long)SoonFor.TotalSeconds) return recorded ? AiClipSessionGameDto.Missed : "";
+        // A recording the worker turned down, because the sign-in had run out or the server did not answer, stays that way.
+        var starts = !recorded || config.HasValidRiotSession && (await vods.GetVodAsync(game.GameId))?.MatchedAt is { } saved
+            && now.ToUnixTimeSeconds() - saved < (long)LookedAtWithin.TotalSeconds;
+        return starts ? AiClipSessionGameDto.Soon : AiClipSessionGameDto.Missed;
     }
 
     /// <summary>Why the search stopped or never started, as long as that still holds. The daily limit starts over at

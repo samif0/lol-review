@@ -32,7 +32,7 @@ export function sessionState(d) {
 }
 
 // Playing past midnight leaves yesterday's session open. A break this long starts another one (AiClipSessionReader.Break).
-const BREAK_S = 3 * 3600;
+export const BREAK_S = 3 * 3600;
 
 /**
  * Whether finishing the session goes on to its AI clips. Yesterday's does so only right after playing: later on
@@ -91,8 +91,9 @@ export function planHome(d, { trend = null, clips = null } = {}) {
     // An absent list means the snapshot said nothing about objectives, not that there are none.
     if (Array.isArray(d?.activeObjectives) && !d.activeObjectives.length) steps.push({ kind: 'objective' });
     steps.push(session);
-    // While another game may follow, or before anything was found, the clips are a row and never the lead.
-    if (clips && (fresh ? !clips.over : !found)) steps.splice(1, 0, clipStep);
+    // While another game may follow, or before anything was found, the clips are a row and never the lead. What
+    // has to wait for the daily limit comes last.
+    if (clips && (fresh ? !clips.over : !found)) steps.splice(!found && !clips.searching && clips.limit ? steps.length : 1, 0, clipStep);
   }
   if (found && clips.earlier) steps.splice(Math.max(1, reviewed), 0, clipStep);
   return steps;
@@ -157,10 +158,13 @@ export function rowView(step, d) {
     return { icon: 'review', title: `Review ${step.count} ${step.more ? 'more ' : ''}${step.count === 1 ? 'match' : 'matches'}`, sub, href: QUEUE_HREF };
   }
   if (step.kind === 'clips') {
-    const { waiting, from, searching, missed } = step.clips;
-    const [title, sub] = waiting ? [`Go through ${plural(waiting, 'AI clip')}`, `From ${from}`]
-      : searching ? ['Finding AI clips', `Still looking through ${plural(searching, 'game')}`]
-      : [`Find AI clips in ${plural(missed, 'game')}`, 'Not fully searched yet'];
+    const { waiting, from, earlier, over, searching, missed, limit } = step.clips;
+    const looking = `Still looking through ${plural(searching, 'game')}`;
+    // Clips of earlier games do not say how far the session's own searches are.
+    const rest = !earlier || !over ? '' : searching ? `. ${looking}` : missed ? `. ${plural(missed, 'game')} not fully searched yet` : '';
+    const [title, sub] = waiting ? [`Go through ${plural(waiting, 'AI clip')}`, `From ${from}${rest}`]
+      : searching ? ['Finding AI clips', looking]
+      : [`Find AI clips in ${plural(missed, 'game')}`, limit ? `Today's limit is used up. It resets ${limit}` : 'Not fully searched yet'];
     return { icon: 'clips', title, sub, href: CLIPS_HREF };
   }
   if (step.kind === 'patterns') {

@@ -3,7 +3,7 @@ import { clear, tpl as defaultTpl } from './dom.mjs';
 import { matchupOf, plural, resultOfMatch } from './home-plan.mjs';
 import { relativeDay } from './journal-takeaway.mjs';
 import { SPEED_UP_HELD } from './recording-optimize.mjs';
-import { byObjective, clipsFrom, nextClip, readSession, searchNote, waitingClips, waits } from './session-clips.mjs';
+import { byObjective, clipsFrom, limitLeft, nextClip, readSession, searchNote, waitingClips, waits } from './session-clips.mjs';
 import { nudgeLiveChange } from './shell-patterns.mjs';
 
 // Goes through every AI clip of the last session on the AI clips page, one at a time. The player watches
@@ -14,8 +14,6 @@ import { nudgeLiveChange } from './shell-patterns.mjs';
 
 // What keeps one game from being searched. Any other refusal holds for every game.
 const ONE_GAME = new Set(['no_objective', 'no_recording', 'not_found']);
-// A double click on one of these would decide on the next clip as well, unseen.
-const DECISIONS = new Set(['save_clip', 'skip_clip']);
 const REPLACED = 'A newer search replaced this clip.';
 const QUIET = { text: '' };
 
@@ -35,7 +33,7 @@ export function createClipWalk({ host, read, invoke, player, held = async () => 
   // `problems` holds why a clip's last save or skip failed, for when the player comes back to it.
   const watched = new Set(), rows = new Map(), problems = new Map();
   let session = null, failed = false, earlier = false, shown = '', filled = '', listed = '', gameStarts = 0;
-  let busy = null, notice = QUIET, findProblem = '', skipped = null, poll = null, soon = null, queued = false, line = Promise.resolve();
+  let busy = null, notice = QUIET, findProblem = '', skipped = null, poll = null, soon = null, reset = null, queued = false, line = Promise.resolve();
   let blocked = null; // {text} while the clip on screen cannot be played
 
   const gameOf = clip => session.games.get(clip.gameId);
@@ -155,7 +153,8 @@ export function createClipWalk({ host, read, invoke, player, held = async () => 
     if (reply.ok && back) {
       back.state = 'new'; skipped = null;
       watched.add(clip.id);
-      if (!stay) open(back, false);
+      // A search may have brought this session's clips on screen since: the list follows the clip.
+      if (!stay) { earlier = !gameOf(back).inSession; open(back, false); }
       paint();
     } else {
       if (reply.error === 'not_found') skipped = null;
@@ -306,9 +305,9 @@ export function createClipWalk({ host, read, invoke, player, held = async () => 
     say('missing', refusal && !note.text.includes(refusal) ? `${note.text} ${refusal}`.trim() : note.text);
     show('find', note.find.length > 0);
     el('find').disabled = !!busy;
-    // The end card has the way to the other list. It is up here when the session's own clips arrive while
-    // the player goes through older ones, and while there is nothing in this list to go through.
-    offerOther('other', !clips.length || (!!clip && earlier));
+    // The end card has the way to the other list. It is up here when the session's own clips arrive while the
+    // player goes through older ones, and when nothing in this list waits while a decided clip is on screen.
+    offerOther('other', !clips.length || (!!clip && (earlier || !left)));
     say('count', left ? `${left} to look at` : '');
     paintCard(clip);
     if (clip) show('done', false); else paintDone(clips, note.searching);
@@ -323,6 +322,10 @@ export function createClipWalk({ host, read, invoke, player, held = async () => 
     const moving = note.searching && !session.playing;
     if (moving && !poll) poll = timers.setInterval(() => { void refresh(); }, pollMs);
     if (!moving && poll) { timers.clearInterval(poll); poll = null; }
+    // The daily limit starts over without an event.
+    const wait = limitLeft(session);
+    timers.clearTimeout(reset);
+    reset = wait ? timers.setTimeout(() => { void refresh(); }, wait) : null;
   }
 
   el('note').addEventListener('input', () => { drafts.set(shown, el('note').value); tellWriting(); });
@@ -340,10 +343,11 @@ export function createClipWalk({ host, read, invoke, player, held = async () => 
 
   return {
     refresh,
-    /** One of the page's own actions; false when it is not ours. `again` marks the second click of a double click. */
+    /** One of the page's own actions; false when it is not ours. The second click of a double click (`again`) is
+     * left out: the page has moved on, and it would decide on or open a clip the player never aimed at. */
     handle(action, target, again = false) {
       if (!Object.hasOwn(ACTIONS, action)) return false;
-      if (!again || !DECISIONS.has(action)) void ACTIONS[action](target);
+      if (again) settleFocus(); else void ACTIONS[action](target);
       return true;
     },
     /** The player started the video with its own controls: the clip on screen counts as watched. */

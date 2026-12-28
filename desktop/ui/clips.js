@@ -43,6 +43,8 @@ async function boot() {
 
   // One click handler for the page: the transport's own actions first, then the walk's.
   document.addEventListener('click', (ev) => {
+    // A click can move the card under the pointer. The second one of a double click then hits a link nobody aimed at.
+    if (ev.detail > 1 && ev.target.closest('.clips-side a')) { ev.preventDefault(); return; }
     const target = ev.target.closest('[data-action]');
     if (!target) return;
     const { action } = target.dataset;

@@ -1,7 +1,7 @@
 import { readSnapshot as defaultRead } from './data.mjs';
 import { getListen as defaultGetListen } from './platform/index.mjs';
 import { aiClipProblem } from './ai-clips.mjs';
-import { matchupOf, plural } from './home-plan.mjs';
+import { BREAK_S, matchupOf, plural } from './home-plan.mjs';
 import { nudgeLiveChange } from './shell-patterns.mjs';
 
 // The AI clips of a whole session: what Home says about them, and the words and order the AI clips
@@ -14,9 +14,9 @@ const ACTIVE = new Set(['queued', 'running']);
 // A game that just ended: its recording is still being saved, and its search starts by itself after that.
 const COMING = new Set([...ACTIVE, 'soon']);
 // Why a search stopped, when the player can still have it done. A limit that has started over since comes as ''.
-const AGAIN = new Set(['', 'busy', 'needs_login', 'unavailable', 'failed', 'interrupted']);
+const AGAIN = new Set(['', 'quota', 'busy', 'needs_login', 'unavailable', 'failed', 'interrupted']);
 // Why a game was not searched through, when the player can do something about it or should know.
-const TELL = new Set(['busy', 'needs_login', 'not_allowed', 'unavailable', 'video']);
+const TELL = new Set(['busy', 'needs_login', 'not_allowed', 'unavailable']);
 
 export const waits = clip => clip.state === 'new';
 
@@ -39,28 +39,42 @@ export function clipsFrom(clips, earlier = false) {
 }
 
 // The daily limit stops every search the same way until it starts over at midnight UTC.
-const limitUsed = games => games.some(game => game.reason === 'quota' && game.search !== 'done');
+const midnightUtc = (now, days = 0) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days);
+const limitUsed = session => [...session.games.values()].some(game => game.reason === 'quota' && game.search !== 'done');
+/** How long to wait before asking again under a used up limit, in ms; 0 when there is none. */
+export const limitLeft = (session, now = new Date()) => (limitUsed(session) ? midnightUtc(now, 1) - now.getTime() + 1000 : 0);
+// "at 7:00 PM", or "Tuesday at 7:00 PM": in an evening west of Greenwich that hour has passed for today.
+function limitEnds(now) {
+  const end = new Date(midnightUtc(now, 1)), today = end.toDateString() === now.toDateString();
+  return `${today ? '' : `${end.toLocaleDateString('en-US', { weekday: 'long' })} `}at ${end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+}
 
 /**
- * Home's step: {waiting, from, earlier, over, ended, searching, missed}, or null when there is nothing to
- * say. `earlier` means only older games still have clips, `over` that no game is likely to follow, and
+ * Home's step: {waiting, from, earlier, over, ended, searching, missed, limit}, or null when there is nothing
+ * to say. `earlier` means only older games still have clips, `over` that no game is likely to follow, and
  * `ended` is when the last game did, in Unix seconds. `searching` counts the games with a search to come,
- * and `missed` those whose search never started or stopped, when it can be started now.
+ * and `missed` those whose search never started or stopped, when it can be done again. If the daily limit
+ * stands in the way, `limit` says when it starts over.
  */
-export function homeClips(reply) {
+export function homeClips(reply, now = new Date()) {
   const session = readSession(reply);
   if (!session || session.playing) return null;
-  const now = waitingClips(session);
-  const clips = now.length ? now : waitingClips(session, true);
+  const fresh = waitingClips(session);
+  const clips = fresh.length ? fresh : waitingClips(session, true);
   const games = [...session.games.values()];
   const searching = games.filter(game => ACTIVE.has(game.search)).length;
-  const missed = limitUsed(games) ? 0 : games.filter(game => game.vodPath
-    && (game.search === 'missed' || (game.search === 'failed' && AGAIN.has(game.reason)))).length;
+  const open = games.filter(game => game.vodPath && (game.search === 'missed' || (game.search === 'failed' && AGAIN.has(game.reason))));
+  const ended = Math.max(0, ...games.filter(game => game.inSession).map(game => game.endedAt || 0));
+  // Nothing helps against a used up limit but waiting. Home says so right after the games, and later on only
+  // when none of them has a clip.
+  const limited = limitUsed(session);
+  const news = now / 1000 - ended < BREAK_S || !session.clips.some(clip => session.games.get(clip.gameId).inSession);
+  const missed = limited ? open.filter(game => game.inSession && news).length : open.length;
   // Between two games there is nothing to do about either.
   if (!clips.length && !(session.over && searching + missed)) return null;
-  const earlier = !now.length && clips.length > 0;
-  const ended = Math.max(0, ...games.filter(game => game.inSession).map(game => game.endedAt || 0));
-  return { waiting: clips.length, from: clips.length ? clipsFrom(clips, earlier) : '', earlier, over: session.over, ended, searching, missed };
+  const earlier = !fresh.length && clips.length > 0;
+  return { waiting: clips.length, from: clips.length ? clipsFrom(clips, earlier) : '', earlier, over: session.over, ended, searching, missed,
+    limit: limited && missed ? limitEnds(now) : '' };
 }
 
 /** The next clip to look at after this one: the first that waits further down, else the first that waits. */
@@ -79,7 +93,6 @@ export function byObjective(clips) {
   return [...groups.values()];
 }
 
-const midnightUtc = (now, days = 0) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + days);
 const joined = names => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]);
 
 /**
@@ -93,7 +106,7 @@ export function searchNote(session, now = new Date()) {
   const open = games.filter(game => !COMING.has(game.search) && game.search !== 'done');
   // The oldest first, but this session's before earlier ones, which could use up the limit it needs.
   const find = open.filter(game => game.vodPath).reverse().sort((a, b) => b.inSession - a.inSession);
-  const limited = limitUsed(games);
+  const limited = limitUsed(session);
   const lines = [];
   if (active.length) lines.push(session.playing ? `${plural(active.length, 'game')} left to search after your game.` : `Still looking through ${plural(active.length, 'game')}.`);
   if (find.length) {
@@ -101,9 +114,11 @@ export function searchNote(session, now = new Date()) {
     const names = new Set(find.map(matchupOf));
     lines.push(names.size === find.length && find.length <= 3 ? `Not fully searched: ${joined([...names])}.`
       : `${plural(find.length, 'game')} ${find.length === 1 ? 'is' : 'are'} not fully searched.`);
-    // One reason speaks for all of them: a sign-in stops every game the same way.
-    const reason = find.map(game => game.reason).find(code => TELL.has(code));
-    if (limited) lines.push(`Today's AI clip limit is used up. It resets at ${new Date(midnightUtc(now, 1)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`);
+    // One reason speaks for all of them: a sign-in stops every game the same way. A recording that could
+    // not be read is about its own game, unless every one of them says so.
+    const reasons = find.map(game => game.reason);
+    const reason = reasons.find(code => TELL.has(code)) || (reasons.every(code => code === 'video') ? 'video' : '');
+    if (limited) lines.push(`Today's AI clip limit is used up. It resets ${limitEnds(now)}.`);
     else if (reason) lines.push(aiClipProblem(reason));
     else if (find.some(game => game.endedAt * 1000 < midnightUtc(now))) lines.push("Searching now uses today's AI clip limit.");
   }
@@ -116,35 +131,39 @@ export function searchNote(session, now = new Date()) {
 
 /**
  * Follows the session's clips for Home, like watchPatternTrend: reads them now, drops the step at once
- * when champ select or a game starts, and asks again when it ends or a search moves on. A failed read says
- * nothing. onChange runs only when the step would really look different, so Home keeps its focus.
+ * when champ select or a game starts, and asks again when it ends or a search moves on. A failed read
+ * changes nothing and is tried again. onChange runs only when the step would really look different, so Home
+ * keeps its focus.
  */
-export function watchSessionClips(onChange, { read = defaultRead, getListen = defaultGetListen, timers = globalThis, waitMs = 3000, overMs = 60_000 } = {}) {
-  let asked = 0, shown = 'null', timer = null, ending = null;
+export function watchSessionClips(onChange, { read = defaultRead, getListen = defaultGetListen, timers = globalThis, waitMs = 3000, againMs = 60_000 } = {}) {
+  let asked = 0, shown = 'null', timer = null, again = null;
   const say = clips => {
     const next = JSON.stringify(clips);
     if (next === shown) return;
     shown = next;
     onChange(clips);
   };
-  // No event says that the player has stopped playing: a pause only grows long. Until it has, ask again.
-  function untilOver(session) {
-    timers.clearTimeout(ending);
-    const open = session && !session.over && !session.playing && [...session.games.values()].some(game => game.inSession);
-    ending = open ? timers.setTimeout(() => { void refresh(); }, overMs) : null;
+  // Some things change without an event: a pause grows long, a search that should have started did not, the
+  // daily limit starts over. A game that is on ends with one.
+  function untilAsked(session) {
+    timers.clearTimeout(again);
+    const open = !session || [...session.games.values()].some(game => game.search === 'soon' || (game.inSession && !session.over));
+    const wait = session?.playing ? 0 : open ? againMs : limitLeft(session);
+    again = wait > 0 ? timers.setTimeout(() => { void refresh(); }, wait) : null;
   }
   async function refresh() {
     const mine = ++asked;
     let reply = null;
-    try { reply = await read('get_session_clips', SAMPLE); } catch (_) { reply = null; }
+    try { reply = await read('check_session_clips', SAMPLE); } catch (_) { reply = null; }
     if (mine !== asked) return;
-    untilOver(readSession(reply));
-    say(homeClips(reply));
+    const session = readSession(reply);
+    untilAsked(session);
+    if (session) say(homeClips(reply));
   }
   function onLive(message) {
     // The League client opening or closing says whether another game may follow.
     const change = message?.type === 'lcuConnection' ? 'ask' : nudgeLiveChange(message);
-    if (change === 'hide') { asked += 1; untilOver(null); say(null); }
+    if (change === 'hide') { asked += 1; timers.clearTimeout(again); say(null); }
     else if (change === 'ask') void refresh();
     // A search reports many small steps; one read a few seconds later covers them.
     else if (message?.type === 'aiClipsProgress' && !timer) timer = timers.setTimeout(() => { timer = null; void refresh(); }, waitMs);

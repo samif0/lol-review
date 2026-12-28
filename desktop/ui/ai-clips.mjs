@@ -148,7 +148,9 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
       : searching() ? (status.waiting ? 'Waiting until you are out of champ select and your game.'
         : status.state === 'queued' ? 'Up next. It starts as soon as it can.' : aiClipStep(status))
         : dropped ? 'Skipped.'
-          : status.state === 'failed' ? aiClipProblem(status.reason)
+          // With clips beside it, a plain failure is about a learning objective that has none yet.
+          : status.state === 'failed' ? (status.reason === 'failed' && (clip || (more && status.clips?.length))
+            ? 'Not every learning objective could be searched.' : aiClipProblem(status.reason))
             : clip ? ''
               : status.state === 'done' ? RESULTS[status.reason] || 'You have been through every clip.'
                 : 'Finds the moments in this recording that match your learning objectives.';

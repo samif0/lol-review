@@ -10,7 +10,7 @@ const queue = (items, count = items.length) => ({ count, allReviewed: count === 
 const objectives = [{ id: 2, title: 'Ward the river' }, { id: 1, title: 'Plan every recall', isPriority: true }];
 const trend = { moments: 4, games: 3, title: 'Track the jungler', href: 'patterns.html?pattern=obj3' };
 const open = { sessionIntention: 'Trade when their spell is down', debriefRating: null };
-const clips = (extra = {}) => ({ waiting: 12, from: '5 games, for 3 learning objectives', earlier: false, over: true, ended: 0, searching: 0, missed: 0, ...extra });
+const clips = (extra = {}) => ({ waiting: 12, from: '5 games, for 3 learning objectives', earlier: false, over: true, ended: 0, searching: 0, missed: 0, limit: '', ...extra });
 const kinds = (d, options) => planHome(d, options).map(step => step.kind);
 
 test('without a session: newest match, the rest of the queue, repeated mistakes, then a session', () => {
@@ -94,6 +94,10 @@ test('a search with nothing to look at is a row after a session, and never the l
     assert.deepEqual(kinds({ ...d, unreviewed: queue([]) }, { clips: none }), ['session', 'clips']);
     assert.deepEqual(kinds({ ...d, intent: open }, { clips: none }), ['session', 'queue'], 'the open session comes first');
   }
+  // Under a used up daily limit there is nothing to do yet, so everything else comes first.
+  const limited = clips({ waiting: 0, from: '', missed: 2, limit: 'at 7:00 PM' });
+  assert.deepEqual(kinds(d, { trend, clips: limited }), ['review', 'queue', 'patterns', 'session', 'clips']);
+  assert.deepEqual(kinds(d, { trend, clips: { ...limited, searching: 1 } }), ['review', 'clips', 'queue', 'patterns', 'session']);
 });
 
 test('a player with no learning objectives is asked to choose one; a snapshot that says nothing is not', () => {
@@ -156,6 +160,14 @@ test('rows name up to two matches and count the rest', () => {
     { icon: 'clips', title: 'Finding AI clips', sub: 'Still looking through 1 game', href: CLIPS_HREF });
   assert.deepEqual(rowView({ kind: 'clips', clips: clips({ waiting: 0, from: '', missed: 3 }) }),
     { icon: 'clips', title: 'Find AI clips in 3 games', sub: 'Not fully searched yet', href: CLIPS_HREF });
+  assert.equal(rowView({ kind: 'clips', clips: clips({ waiting: 0, from: '', missed: 3, limit: 'Tuesday at 7:00 PM' }) }).sub,
+    "Today's limit is used up. It resets Tuesday at 7:00 PM");
+  // A clip left over from an earlier game does not hide how far the session's own searches are.
+  const old = extra => rowView({ kind: 'clips', clips: clips({ waiting: 1, from: '1 earlier game, for 1 learning objective', earlier: true, ...extra }) }).sub;
+  assert.equal(old({}), 'From 1 earlier game, for 1 learning objective');
+  assert.equal(old({ searching: 4 }), 'From 1 earlier game, for 1 learning objective. Still looking through 4 games');
+  assert.equal(old({ missed: 1 }), 'From 1 earlier game, for 1 learning objective. 1 game not fully searched yet');
+  assert.equal(old({ searching: 4, over: false }), 'From 1 earlier game, for 1 learning objective');
 });
 
 test('the session speaks for its state', () => {

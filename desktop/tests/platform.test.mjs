@@ -261,7 +261,7 @@ test('events, native window methods, links and recorder operations remain narrow
 });
 
 test('command declarations keep immutable envelopes, required arguments and exceptional deadlines', () => {
-  assert.equal(Object.keys(COMMANDS).length, 127);
+  assert.equal(Object.keys(COMMANDS).length, 128);
   for (const name of ['review_vod', 'open_review', 'take_next_step']) assert.equal(COMMANDS[name], undefined, name);
   assert.ok(Object.isFrozen(COMMANDS));
   for (const [name, definition] of Object.entries(COMMANDS)) {
@@ -373,7 +373,9 @@ test('command declarations keep immutable envelopes, required arguments and exce
     assert.throws(() => validateCommand(name, { payload: { gameId: 4 }, filePath: 'C:\\capture.mp4' }), /Unexpected argument: filePath/);
   }
   assert.deepEqual([COMMANDS.get_ai_clips_status.route, COMMANDS.get_ai_clips_status.args], ['/api/ai-clips/status', { gameId: 'integer' }]);
-  assert.deepEqual([COMMANDS.get_session_clips.route, COMMANDS.get_session_clips.args], ['/api/ai-clips/session', {}]);
+  for (const name of ['get_session_clips', 'check_session_clips']) {
+    assert.deepEqual([COMMANDS[name].route, COMMANDS[name].args], ['/api/ai-clips/session', {}], name);
+  }
   for (const [name, route] of [['find_ai_clips', 'find'], ['cancel_ai_clips', 'cancel'], ['keep_ai_clip', 'keep'], ['drop_ai_clip', 'drop']])
     assert.equal(COMMANDS[name].route, `/api/ai-clips/${route}`, name);
   assert.equal(validateCommand('start_vod_share', { payload: { gameId: 4, quality: '720p', includeNotes: false } }),

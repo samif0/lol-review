@@ -320,7 +320,8 @@ public sealed class AiClipWorker
                 });
                 if (result is not null) _logger.LogInformation("AI clips: {Count} found for game {GameId}, objective {ObjectiveId}", result.Moments.Count, gameId, id);
             }
-            if (results.Count == 0 && unanswered is not null) throw unanswered;
+            // The clips found stay, and the next search only covers what is left.
+            if (unanswered is not null) throw unanswered;
             Finish(gameId, results.Count == 0 ? AiClipStatus.Failed : AiClipStatus.Done,
                 results.Count == 0 ? "no_objective"
                 : results.Any(r => r.Moments.Count > 0) ? ""

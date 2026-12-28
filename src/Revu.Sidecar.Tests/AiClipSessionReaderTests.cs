@@ -49,10 +49,25 @@ public sealed class AiClipSessionReaderTests : IAsyncLifetime
     {
         var ended = Now.AddHours(-endedHoursAgo).ToUnixTimeSeconds();
         await _scope.SeedGameAsync(gameId, win: win, timestamp: ended - Length, durationSeconds: Length);
-        if (!recording) return;
+        if (recording) await RecordAsync(gameId);
+    }
+
+    private async Task RecordAsync(long gameId)
+    {
         var path = VideoPath(gameId);
         await File.WriteAllTextAsync(path, "not really a video");
         await _scope.Vod.LinkVodAsync(gameId, path, fileSize: 10, durationSeconds: Length);
+    }
+
+    /// <summary>When the recording was saved, by the clock of these tests. Linking it writes the real time.</summary>
+    private async Task SavedAsync(long gameId, int minutesAgo)
+    {
+        using var conn = _scope.ConnectionFactory.CreateConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE vod_files SET matched_at = @at WHERE game_id = @game";
+        cmd.Parameters.AddWithValue("@at", Now.AddMinutes(-minutesAgo).ToUnixTimeSeconds());
+        cmd.Parameters.AddWithValue("@game", gameId);
+        Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
     }
 
     private string VideoPath(long gameId) => Path.Combine(_root, $"{gameId}.mp4");
@@ -245,6 +260,15 @@ public sealed class AiClipSessionReaderTests : IAsyncLifetime
         // The sign-in ran out during the evening: that is why the search never started.
         SignIn(valid: false);
         Assert.Equal(["", "", "needs_login", ""], (await Reader().ReadAsync()).Games.Select(g => g.Reason));
+        // Nor will the newest game's start, now that its recording is saved. Signing in again changes nothing about that:
+        // a recording is looked at once, right after it was saved.
+        await RecordAsync(47);
+        await SavedAsync(47, minutesAgo: 1);
+        Assert.Equal((AiClipSessionGameDto.Missed, "needs_login"), (await Reader().ReadAsync()).Games.Select(g => (g.Search, g.Reason)).First());
+        SignIn();
+        Assert.Equal(AiClipSessionGameDto.Soon, (await SearchesAsync())[0]);
+        await SavedAsync(47, minutesAgo: 4);
+        Assert.Equal(AiClipSessionGameDto.Missed, (await SearchesAsync())[0]);
 
         // Nothing is missed by a player who signed out or turned the searches off.
         _scope.Config.Current.RiotSessionToken = "";

@@ -39,7 +39,7 @@ function setup(first, { answers = {}, saved = new Map(), playable = () => true, 
     return parts.get(name);
   };
   const timers = { live: new Map(), next: 1, setInterval(fn) { this.live.set(this.next, fn); return this.next++; }, clearInterval(id) { this.live.delete(id); },
-    waiting: [], setTimeout(fn) { this.waiting.push(fn); return this.waiting.length; } };
+    waiting: [], setTimeout(fn, ms) { this.waiting.push(fn); this.waits = ms; return this.waiting.length; }, clearTimeout() {} };
   const walk = createClipWalk({
     host: { querySelector: selector => el(/data-clips="(.+)"/.exec(selector)[1]) },
     read: async () => { reads += 1; if (page.reply instanceof Error) throw page.reply; return structuredClone(page.reply); },
@@ -110,13 +110,18 @@ test('the first clip of the next learning objective waits for the player', async
   assert.deepEqual([f.el('decide').hidden, f.el('watch-label').textContent, f.focused], [true, 'Watch clip', 'objective']);
 });
 
-test('the second click of a double click decides nothing', async () => {
+test('the second click of a double click does nothing', async () => {
   const f = await start(evening());
   f.walk.started();
   await f.press('skip_clip');
   await f.press('skip_clip', {}, true);
   await f.press('save_clip', {}, true);
   assert.deepEqual([f.calls.length, f.current()], [1, ['b']]);
+  // The list moves up when the end card takes the clip's place, and a row can land under the pointer. The button
+  // under it takes the focus with the press, and Space would press it again instead of pausing the video.
+  f.el('skip').focus();
+  await f.press('open_clip', { dataset: { clip: 'a' } }, true);
+  assert.deepEqual([f.calls.length, f.current(), f.focused], [1, ['b'], 'objective']);
 });
 
 test('skipping plays the next clip, and Undo brings the skipped one back with its words', async () => {
@@ -289,6 +294,12 @@ test('clips of earlier games are a separate round, offered when the session\'s a
   assert.deepEqual([f.current(), f.opened.at(-1), f.el('day').textContent], [['old'], ['1', 185, false], 'Jun 14']);
   assert.equal(f.el('summary').textContent, '1 clip from 1 earlier game, for 1 learning objective.');
 
+  // Watching a decided clip once more takes the end card away, so the way to the older ones is up in the header.
+  await f.press('more_clips');
+  await f.press('open_clip', { dataset: { clip: 'now' } });
+  assert.deepEqual([f.current(), f.el('done').hidden, f.el('other').hidden, f.el('other').textContent],
+    [['now'], true, false, 'Go through 1 from earlier games']);
+
   const only = await start(reply(both.games, [clip('now', 2, 1, 100, 'kept'), clip('old', 1, 2, 200)]));
   assert.deepEqual(only.current(), ['old'], 'with nothing left in the session, the earlier clips are the walk');
 });
@@ -302,6 +313,27 @@ test('this session\'s clips are offered as soon as they arrive while older ones 
   assert.deepEqual([f.current(), f.el('other').hidden, f.el('other').textContent], [['old'], false, 'Go through 1 from this session']);
   await f.press('more_clips');
   assert.deepEqual([f.current(), f.opened.at(-1), f.el('other').hidden], [['now'], ['2', 85, false], true]);
+});
+
+test('Undo goes back to the list its clip is in', async () => {
+  const past = game(1, { inSession: false });
+  const f = await start(reply([game(2, { search: 'running' }), past], [clip('old', 1, 2, 200)]));
+  await f.press('skip_clip');
+  f.page.reply = reply([game(2), past], [clip('now', 2, 1, 100), clip('old', 1, 2, 200, 'dropped')]);
+  await f.walk.refresh();
+  assert.deepEqual([f.current(), f.el('undo').hidden], [['now'], false]);
+  await f.press('undo_skip');
+  assert.deepEqual([f.current(), f.el('summary').textContent, f.el('other').textContent],
+    [['old'], '1 clip from 1 earlier game, for 1 learning objective.', 'Go through 1 from this session']);
+});
+
+test('a page left open asks again when the daily limit starts over', async () => {
+  const f = await start(reply([game(2, { search: 'failed', reason: 'quota' }), game(1)], [clip('a', 1, 1, 100)]));
+  assert.deepEqual([f.el('find').hidden, f.timers.waits > 0 && f.timers.waits <= 86_401_000], [true, true]);
+  f.page.reply = reply([game(2, { search: 'failed' }), game(1)], [clip('a', 1, 1, 100)]);
+  f.timers.waiting.at(-1)();
+  await flush();
+  assert.deepEqual([f.reads, f.el('find').hidden], [2, false]);
 });
 
 test('a page left open goes on when a new session begins', async () => {
