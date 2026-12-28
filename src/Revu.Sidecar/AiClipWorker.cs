@@ -289,6 +289,7 @@ public sealed class AiClipWorker
             await QuietAsync(stop.Token).ConfigureAwait(false);
             var todo = _store.Get(gameId)?.Remaining() ?? [];
             var results = new List<AiClipSearchResult>();
+            var missed = new List<long>();
             AiClipException? unanswered = null;
             for (var i = 0; i < todo.Count; i++)
             {
@@ -304,15 +305,16 @@ public sealed class AiClipWorker
                 if (title is not null)
                 {
                     try { result = await SearchAsync(run, i, todo.Count, stop.Token).ConfigureAwait(false); }
-                    catch (AiClipException ex) when (ex.Kind == AiClipErrorKind.NoAnswer) { unanswered = ex; }
+                    catch (AiClipException ex) when (ex.Kind == AiClipErrorKind.NoAnswer) { unanswered = ex; missed.Add(id); }
                     if (_store.Get(gameId)?.Status != AiClipStatus.Running) return;
                 }
                 if (result is not null) results.Add(result);
-                // Each objective's clips show as soon as it is done, and a restart goes on with the next one.
+                // Each objective's clips show as soon as it is done. A restart goes on with the next one, and then
+                // asks once more for those without an answer.
                 _store.Update(gameId, g => g is null || g.Status != AiClipStatus.Running ? null : g with
                 {
                     Attempts = 0,
-                    Todo = [.. todo.Skip(i + 1)],
+                    Todo = [.. todo.Skip(i + 1), .. missed],
                     Searched = result is null ? g.Finished() : [.. g.Finished().Append(id).Distinct()],
                     // This search's answer replaces what it left undecided last time.
                     Clips = result is null ? g.Clips : [.. g.Clips.Where(c => c.State != AiClipState.New || c.ObjectiveId != id)

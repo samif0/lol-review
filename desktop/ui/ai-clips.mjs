@@ -10,7 +10,6 @@ const PROBLEMS = {
   needs_login: 'Sign in again in Settings to find clips.',
   not_allowed: 'AI clips are not turned on for this account.',
   unavailable: 'AI clips are switched off right now.',
-  quota: 'Today\'s AI clip limit is used up. Try again tomorrow.',
   busy: 'The AI is busy right now. Try again in a few minutes.',
   no_recording: 'This game has no recording on this computer.',
   no_objective: 'Add a learning objective you practise in game first.',
@@ -47,7 +46,12 @@ export function aiClipStep({ step, stepFromS: from, stepToS: to, objective }) {
           : 'Getting the recording ready';
 }
 
-export const aiClipProblem = code => PROBLEMS[code] || 'Something went wrong. Try again.';
+/** The daily limit starts over at midnight UTC, whatever hour that is on this computer. */
+export const limitHour = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+  .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+// A search that stopped at the limit says so on later days as well, so the words hold on any day.
+export const aiClipProblem = code => (code === 'quota' ? `The daily AI clip limit stopped this search. It resets every day at ${limitHour()}.`
+  : PROBLEMS[code] || 'Something went wrong. Try again.');
 export const aiClipClock = seconds => {
   const s = Math.max(0, Math.floor(Number(seconds) || 0));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -148,9 +152,9 @@ export function createAiClips({ host, invoke, play, onKept, canRecord = () => fa
       : searching() ? (status.waiting ? 'Waiting until you are out of champ select and your game.'
         : status.state === 'queued' ? 'Up next. It starts as soon as it can.' : aiClipStep(status))
         : dropped ? 'Skipped.'
-          // With clips beside it, a plain failure is about a learning objective that has none yet.
-          : status.state === 'failed' ? (status.reason === 'failed' && (clip || (more && status.clips?.length))
-            ? 'Not every learning objective could be searched.' : aiClipProblem(status.reason))
+          // A plain failure names the search: a clip may just have been saved here, and that went well.
+          : status.state === 'failed' ? (status.reason !== 'failed' ? aiClipProblem(status.reason)
+            : more && status.clips?.length ? 'Not every learning objective could be searched.' : 'The search could not be completed.')
             : clip ? ''
               : status.state === 'done' ? RESULTS[status.reason] || 'You have been through every clip.'
                 : 'Finds the moments in this recording that match your learning objectives.';

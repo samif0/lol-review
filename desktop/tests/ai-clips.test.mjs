@@ -154,7 +154,7 @@ test('a game searched for one objective offers the others, and new clips never m
   assert.deepEqual([f.el('clock').textContent, f.el('count').textContent, f.el('find').hidden], ['3:20', '2 to look at', true]);
   f.page.reply = status({ state: 'failed', reason: 'quota', clips: [clip('b', 200)] });
   await f.panel.check(42);
-  assert.match(f.el('message').textContent, /limit is used up/, 'a failure shows beside the clips already found');
+  assert.match(f.el('message').textContent, /limit stopped this search/, 'a failure shows beside the clips already found');
 });
 
 test('undo brings back the clip that was skipped, not the next one', async () => {
@@ -184,7 +184,7 @@ test('saying it out loud keeps the clip, then opens the narration', async () => 
 
 test('results and failures are worded', async () => {
   for (const [over, text] of [[{ reason: 'none' }, /No clear moments/], [{ reason: 'not_visible' }, /can't show these objectives/],
-    [{ state: 'failed', reason: 'quota' }, /limit is used up/], [{ clips: [clip('a', 95, 'kept')] }, /been through every clip/]]) {
+    [{ state: 'failed', reason: 'quota' }, /^The daily AI clip limit stopped this search\. It resets every day at .*\d.*\.$/], [{ clips: [clip('a', 95, 'kept')] }, /been through every clip/]]) {
     const f = setup(status(over));
     await f.panel.check(42);
     assert.match(f.el('message').textContent, text);
@@ -194,15 +194,15 @@ test('results and failures are worded', async () => {
   assert.equal(aiClipProblem('anything'), 'Something went wrong. Try again.');
 });
 
-test('an objective that could not be searched is no failure of the clips beside it', async () => {
+test('a search that failed is worded as one, and saving a clip changes nothing about it', async () => {
   const partly = (state, over) => status({ state: 'failed', reason: 'failed', more: 1, clips: [clip('a', 95, state)], ...over });
   const said = async reply => { const f = setup(reply); await f.panel.check(42); return [f.el('message').textContent, f.el('find').textContent]; };
   for (const state of ['new', 'kept']) {
     assert.deepEqual(await said(partly(state)), ['Not every learning objective could be searched.', 'Search 1 more objective']);
+    // A second search of the whole game, which found clips for some of it.
+    assert.deepEqual(await said(partly(state, { more: 0 })), ['The search could not be completed.', 'Search again']);
   }
-  // Without clips, or with nothing left to search but the whole game again, it is the search that failed.
-  assert.deepEqual(await said(partly('new', { clips: [] })), [aiClipProblem('failed'), 'Search 1 more objective']);
-  assert.deepEqual(await said(partly('kept', { more: 0 })), [aiClipProblem('failed'), 'Search again']);
+  assert.deepEqual(await said(partly('new', { clips: [] })), ['The search could not be completed.', 'Search 1 more objective']);
 });
 
 test('a typed lesson outlives a restart, and only the newest fifty are kept', () => {

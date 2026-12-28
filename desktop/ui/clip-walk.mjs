@@ -129,8 +129,9 @@ export function createClipWalk({ host, read, invoke, player, held = async () => 
     const move = shown === clip.id;
     if (move) {
       const next = nextClip(pool(), clip.id);
-      // A new learning objective is read before it is watched. A game that began meanwhile keeps the quiet.
-      open(next, next?.objectiveId === clip.objectiveId && gameStarts === before);
+      // A new learning objective is read before it is watched. Champ select and a game keep the quiet, also when
+      // one began meanwhile.
+      open(next, next?.objectiveId === clip.objectiveId && gameStarts === before && !session.playing);
     }
     paint();
     if (move) settleFocus();

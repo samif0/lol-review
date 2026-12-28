@@ -1,6 +1,6 @@
 import { readSnapshot as defaultRead } from './data.mjs';
 import { getListen as defaultGetListen } from './platform/index.mjs';
-import { aiClipProblem } from './ai-clips.mjs';
+import { aiClipProblem, limitHour } from './ai-clips.mjs';
 import { BREAK_S, matchupOf, plural } from './home-plan.mjs';
 import { nudgeLiveChange } from './shell-patterns.mjs';
 
@@ -46,7 +46,7 @@ export const limitLeft = (session, now = new Date()) => (limitUsed(session) ? mi
 // "at 7:00 PM", or "Tuesday at 7:00 PM": in an evening west of Greenwich that hour has passed for today.
 function limitEnds(now) {
   const end = new Date(midnightUtc(now, 1)), today = end.toDateString() === now.toDateString();
-  return `${today ? '' : `${end.toLocaleDateString('en-US', { weekday: 'long' })} `}at ${end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  return `${today ? '' : `${end.toLocaleDateString('en-US', { weekday: 'long' })} `}at ${limitHour(now)}`;
 }
 
 /**

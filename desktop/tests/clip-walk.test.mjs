@@ -415,6 +415,22 @@ test('the video stops when champ select starts, and the clip stays on screen', a
   assert.deepEqual([f.current(), f.opened.at(-1)], [['b'], ['2', 185, false]]);
 });
 
+test('a lesson that is finished during champ select does not start the next clip', async () => {
+  const f = await start(reply([game(2), game(1)], [clip('a', 1, 1, 100), clip('b', 1, 1, 200), clip('c', 2, 1, 300)]));
+  await f.press('watch_clip');
+  f.page.reply.playing = true;
+  f.walk.onLive({ type: 'champSelectStarted' });
+  await flush();
+  await f.press('skip_clip');
+  assert.deepEqual([f.current(), f.opened.at(-1)], [['b'], ['1', 185, false]]);
+  // Once the game is over, the next one plays again.
+  f.page.reply.playing = false;
+  f.walk.onLive({ type: 'gameEnded' });
+  await flush();
+  await f.press('skip_clip');
+  assert.deepEqual([f.current(), f.opened.at(-1)], [['c'], ['2', 285, true]]);
+});
+
 test('a clip whose recording cannot be played can be skipped or tried again, but not saved', async () => {
   let broken = true;
   const f = await start(evening(), { playable: stretch => !broken || !stretch.path.includes('1.mp4') });

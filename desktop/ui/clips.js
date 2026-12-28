@@ -41,6 +41,15 @@ async function boot() {
     writing: on => { window.__revuActiveWork = on; },
   });
 
+  // In a small window the first click of a double click scrolls the page up to the video, and the second one then
+  // lands there. It goes no further, so that it does not pause the clip that has just started.
+  let aimed = null;
+  document.addEventListener('click', (ev) => {
+    const hit = ev.target.closest('button, a, video');
+    if (ev.detail <= 1) aimed = hit;
+    else if (hit !== aimed && ev.target.closest('.clips-stage')) { ev.preventDefault(); ev.stopPropagation(); }
+  }, true);
+
   // One click handler for the page: the transport's own actions first, then the walk's.
   document.addEventListener('click', (ev) => {
     // A click can move the card under the pointer. The second one of a double click then hits a link nobody aimed at.
