@@ -3,7 +3,14 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const html = readFileSync(new URL('../privacy.html', import.meta.url), 'utf8');
-const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const plain = markup => markup.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const text = plain(html);
+// The text of each <tag> between one <h2> and the next, so a folder named elsewhere
+// (the logs sentence, for one) can't stand in for the list or the delete instruction.
+const inSection = (heading, tag) => {
+  const markup = html.split(/(?=<h2[\s>])/).find(part => part.includes(`>${heading}</h2>`)) ?? '';
+  return [...markup.matchAll(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'g'))].map(match => plain(match[1]));
+};
 
 test('The policy discloses every kind of data the server holds', () => {
   assert.doesNotMatch(text, /only things Revu's server holds are clips/,
@@ -66,6 +73,25 @@ test('Full-game sharing is disclosed', () => {
   assert.match(text, /how many times each shared game is played each day/);
   assert.match(text, /removes your email, sessions, shared clips and shared games/);
   assert.doesNotMatch(text, /your games, notes, VODs/);
+});
+
+// The app keeps user data in two folders (AppDataPaths). Naming only the first one left
+// match recordings and narration on the PC of anyone who followed the delete instruction.
+const DATABASE_FOLDER = '%LOCALAPPDATA%\\LoLReviewData\\';
+const RECORDINGS_FOLDER = '%LOCALAPPDATA%\\Revu\\';
+
+test('The storage section lists both data folders with what each one holds', () => {
+  const folders = inSection('What Revu stores locally', 'li');
+  const entry = folder => folders.find(item => item.startsWith(`${folder} :`)) ?? '';
+  assert.match(entry(DATABASE_FOLDER), /database .* clips/);
+  assert.match(entry(RECORDINGS_FOLDER), /match recordings .* narration recordings/);
+  assert.doesNotMatch(entry(DATABASE_FOLDER), /recordings/, 'Recordings and narration are in the other folder');
+});
+
+test('The delete instruction names both data folders', () => {
+  const steps = inSection('Your rights', 'p').find(paragraph => paragraph.includes('uninstalling Revu')) ?? '';
+  for (const folder of [DATABASE_FOLDER, RECORDINGS_FOLDER])
+    assert.ok(steps.includes(`${folder} `), `Deleting your data includes removing ${folder}`);
 });
 
 test('The policy has no em or en dashes', () => {
