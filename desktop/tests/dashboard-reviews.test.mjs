@@ -92,6 +92,10 @@ test('a remake verdict change refetches Home unless an inline editor is open', a
   f.scope.__revuActiveWork = true;
   await f.fire('revu:remake-updated', { gameId: 42, isRemake: false });
   assert.equal(f.requests.length, 1, 'an open Start/End Block editor is never reloaded');
+  f.scope.__revuActiveWork = false;
+  await new Promise(resolve => setImmediate(resolve)); // the reload before this one is done
+  await f.fire('revu:game-reviewed', { gameId: 42, reviewed: true });
+  assert.equal(f.requests.length, 2, 'a game reviewed through its AI clips leaves the queue');
 });
 
 test('the newest match leads and the rest of the queue is one step, counted by the server', () => {

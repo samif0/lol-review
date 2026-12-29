@@ -43,6 +43,37 @@ public sealed class ReviewSkipTests
     }
 
     [Fact]
+    public async Task MarkReviewed_CountsAsReviewed_AndUnmarkLeavesEveryOtherReviewAlone()
+    {
+        using var scope = new TestDatabaseScope();
+        await scope.InitializeAsync();
+        using (var conn = scope.OpenConnection())
+        {
+            for (var id = 6051; id <= 6054; id++) await InsertGameAsync(conn, id, DateTimeOffset.Now.AddHours(id - 6060));
+        }
+        await scope.Games.UpdateReviewAsync(6052, new GameReview { Notes = "Only words." });
+        await scope.SessionLog.SetSkippedAsync(new long[] { 6054 }, skipped: true);
+
+        Assert.True(await scope.Games.MarkReviewedAsync(6051));
+        Assert.False(await scope.Games.MarkReviewedAsync(6051));   // already marked
+        Assert.False(await scope.Games.MarkReviewedAsync(6052));   // reviewed by the player
+        Assert.False(await scope.Games.MarkReviewedAsync(7777));
+        Assert.True(await scope.Games.MarkReviewedAsync(6054));    // a skipped game now has its review
+        Assert.Equal(new long[] { 6053 }, Ids(await scope.Games.GetUnreviewedGamesAsync(days: 14)));
+        Assert.Equal((3, 0), ((await scope.Games.GetLibraryTotalsAsync()).Reviewed, (await scope.Games.GetLibraryTotalsAsync()).Skipped));
+
+        Assert.True(await scope.Games.UnmarkReviewedAsync(6051));
+        Assert.False(await scope.Games.UnmarkReviewedAsync(6051));
+        Assert.False(await scope.Games.UnmarkReviewedAsync(6052));
+        Assert.Equal(new long[] { 6053, 6051 }, Ids(await scope.Games.GetUnreviewedGamesAsync(days: 14)));
+
+        // A review saved with only a tag is the player's as well.
+        await scope.Games.UpdateReviewAsync(6053, new GameReview { Rating = 1 });
+        await scope.ConceptTags.SetForGameAsync(6053, new long[] { await scope.ConceptTags.CreateAsync("Wave control") });
+        Assert.False(await scope.Games.UnmarkReviewedAsync(6053));
+    }
+
+    [Fact]
     public async Task SkippingAGameWithoutASessionRow_WritesTheRowGameEndWrites_MarkedSkipped()
     {
         using var scope = new TestDatabaseScope();

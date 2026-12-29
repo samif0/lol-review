@@ -159,7 +159,7 @@ test('refresh rules: listing and match pages on leave, throttled; saved game end
   assert.equal(refreshesOn({ type: 'gameEnded', payload: { saved: true, gameId: 4 } }), true);
   assert.equal(refreshesOn({ type: 'gameEnded', payload: { saved: false, pending: true } }), false);
   assert.equal(refreshesOn({ type: 'gameRecovered', payload: { saved: false } }), false);
-  for (const type of ['gamesRecovered', 'remakeUpdated', 'vodLinked']) assert.equal(refreshesOn({ type, payload: {} }), true, type);
+  for (const type of ['gamesRecovered', 'gameReviewed', 'remakeUpdated', 'vodLinked']) assert.equal(refreshesOn({ type, payload: {} }), true, type);
   for (const type of ['liveState', 'champSelectStarted', 'mapStateUpdated', undefined]) assert.equal(refreshesOn({ type }), false);
 });
 

@@ -108,4 +108,7 @@ public sealed record GamesRowDto(
     bool IsRemake = false,
     // The player skipped this game's review: it left the review queue without a
     // review (HasReview stays false) and can be unskipped or still reviewed.
-    bool IsSkipped = false);
+    bool IsSkipped = false,
+    // The review has a written takeaway (review notes, or the older focus next). A game
+    // can be reviewed without one, for example by going through its AI clips.
+    bool HasTakeaway = false);

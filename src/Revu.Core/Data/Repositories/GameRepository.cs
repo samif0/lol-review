@@ -499,6 +499,28 @@ public sealed partial class GameRepository : IGameRepository, IGameHistoryQuery,
         await cmd.ExecuteNonQueryAsync();
     }
 
+    public async Task<bool> MarkReviewedAsync(long gameId)
+    {
+        using var conn = _factory.CreateConnection();
+        using var cmd = conn.CreateCommand();
+        // 1 is what every saved review writes.
+        cmd.CommandText = $"UPDATE games SET rating = 1 WHERE game_id = @game_id AND NOT {HasPersistedReviewSql}";
+        cmd.Parameters.AddWithValue("@game_id", gameId);
+        return await cmd.ExecuteNonQueryAsync() > 0;
+    }
+
+    public async Task<bool> UnmarkReviewedAsync(long gameId)
+    {
+        using var conn = _factory.CreateConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = $@"
+            UPDATE games SET rating = 0
+            WHERE game_id = @game_id AND rating = 1 AND NOT {HasReviewTextSql}
+              AND NOT EXISTS (SELECT 1 FROM game_concept_tags WHERE game_concept_tags.game_id = games.game_id)";
+        cmd.Parameters.AddWithValue("@game_id", gameId);
+        return await cmd.ExecuteNonQueryAsync() > 0;
+    }
+
     public async Task UpdateEnemyLanerAsync(long gameId, string enemyLaner, DbWriteSession? session = null)
     {
         using var lease = DbWriteSession.Lease(_factory, session);

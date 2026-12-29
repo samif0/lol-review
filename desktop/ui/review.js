@@ -1568,15 +1568,16 @@ async function unskipReview(button) {
   }
 }
 
-// A remake verdict changed elsewhere (startup check, Match-V5): header only.
-window.addEventListener('revu:remake-updated', async (ev) => {
+// A remake verdict changed elsewhere (startup check, Match-V5), or the game became reviewed
+// through its AI clips: header only.
+for (const change of ['revu:remake-updated', 'revu:game-reviewed']) window.addEventListener(change, async (ev) => {
   const gid = Number(ev && ev.detail && ev.detail.gameId);
   const shown = Number(_subject && _subject.gameId) || 0;
   if (!shown || (gid > 0 && gid !== shown)) return;
   try {
     await refreshReviewHeader(shown);
   } catch (err) {
-    console.error('[review] header refresh after remake update failed:', err);
+    console.error('[review] header refresh after a change elsewhere failed:', err);
   }
 });
 

@@ -41,6 +41,16 @@ test('remakeUpdated reaches review, games and dashboard frames unchanged, never 
   }
 });
 
+test('gameReviewed reaches the same pages under its own name', async () => {
+  const payload = { gameId: 42, reviewed: true };
+  for (const page of ['review.html', 'games.html', 'dashboard.html', 'clips.html']) {
+    const shell = await shellFor(page);
+    shell.emit('gameReviewed', payload);
+    assert.deepEqual(shell.navigations, [], page);
+    assert.deepEqual(shell.events.map(event => [event.type, event.detail]), page === 'clips.html' ? [] : [['revu:game-reviewed', payload]], page);
+  }
+});
+
 test('hardStopCleared clears the lock bar', async () => {
   const shell = await shellFor('dashboard.html');
   shell.emit('hardStopCleared', { ruleId: 7 });

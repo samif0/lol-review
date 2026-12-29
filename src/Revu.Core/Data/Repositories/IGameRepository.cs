@@ -61,6 +61,13 @@ public interface IGameWriter
     /// <summary>Update the review fields for a game (by game_id, not row id).</summary>
     Task UpdateReviewAsync(long gameId, GameReview review, DbWriteSession? session = null);
 
+    /// <summary>Mark a game reviewed without a written review, like a review saved with nothing typed in it.
+    /// False when it already counts as reviewed or does not exist.</summary>
+    Task<bool> MarkReviewedAsync(long gameId);
+
+    /// <summary>Take back <see cref="MarkReviewedAsync"/>. A game whose review has words or tags stays reviewed.</summary>
+    Task<bool> UnmarkReviewedAsync(long gameId);
+
     /// <summary>Update the enemy_laner field for a game.</summary>
     Task UpdateEnemyLanerAsync(long gameId, string enemyLaner, DbWriteSession? session = null);
 

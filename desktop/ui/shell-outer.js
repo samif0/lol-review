@@ -648,13 +648,16 @@ async function wireLiveAutoShow() {
           }
         } catch (_) { /* best-effort */ }
         break;
+      case 'gameReviewed':
       case 'remakeUpdated':
-        // 3.14.1: a game's remake verdict changed (startup check, Match-V5, or the
-        // Review toggle). Labels, counts and the review queue come from the server;
+        // A game became reviewed because the player went through its AI clips (or an Undo
+        // took that back), or 3.14.1: its remake verdict changed (startup check, Match-V5, or
+        // the Review toggle). Labels, counts and the review queue come from the server;
         // each page refetches only what it shows and never touches unsaved text.
         try {
           if ((frameHas('review.html') || frameHas('games.html') || frameHas('dashboard.html')) && frame?.contentWindow) {
-            frame.contentWindow.dispatchEvent(new CustomEvent('revu:remake-updated', { detail: p }));
+            const name = t === 'gameReviewed' ? 'revu:game-reviewed' : 'revu:remake-updated';
+            frame.contentWindow.dispatchEvent(new CustomEvent(name, { detail: p }));
           }
         } catch (_) { /* best-effort */ }
         break;

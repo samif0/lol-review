@@ -14,7 +14,7 @@ import { resultOf } from './meaning-tone.mjs';
 
 export const RECENT_LIMIT = 6;
 // Live events that can add a match to history or change one of its dots.
-export const REFRESH_EVENTS = Object.freeze(['gameEnded', 'gameRecovered', 'gamesRecovered', 'remakeUpdated', 'vodLinked']);
+export const REFRESH_EVENTS = Object.freeze(['gameEnded', 'gameRecovered', 'gamesRecovered', 'gameReviewed', 'remakeUpdated', 'vodLinked']);
 // Reviews, skips, removals and manual entries happen inside these pages; leaving one may
 // change the list.
 export const REFRESH_AFTER_PAGES = Object.freeze(['review', 'games', 'dashboard', 'manualentry']);

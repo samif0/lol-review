@@ -84,6 +84,9 @@ test('a remake shows no W or L, carries its tag, and the summary shows the serve
   await f.fire('revu:remake-updated', { gameId: 2, isRemake: false });
   assert.equal(f.requests.length, 2, 'a verdict change refetches the current view');
   assert.deepEqual(f.requests.at(-1).args, { view: 'today', page: 0 });
+  await new Promise(resolve => setImmediate(resolve)); // the reload before this one is done
+  await f.fire('revu:game-reviewed', { gameId: 2, reviewed: true });
+  assert.equal(f.requests.length, 3, 'so does a game reviewed through its AI clips');
 });
 
 test('untrusted row strings remain plain text and cannot invent state or alter action destinations', async () => {

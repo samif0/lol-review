@@ -100,6 +100,18 @@ test('the latest takeaway walks reviewed, non-remake games newest first, at most
   assert.equal(none.calls.filter(call => call[0] === 'get_review').length, 3, 'never more than three reviews');
 });
 
+test('games reviewed without a written takeaway, like those done through their AI clips, use up no lookup', async () => {
+  const done = [20, 19, 18, 17].map(gameId => ({ ...history.items[2], gameId, hasTakeaway: false }));
+  const opened = [];
+  const read = async (command, sample, args) => {
+    if (command === 'get_games') return { items: [...done, { ...history.items[3], hasTakeaway: true }] };
+    opened.push(args.gameId);
+    return { subject: { form: { reviewNotes: 'Respect range' } } };
+  };
+  assert.equal((await findLastTakeaway({ readSnapshot: read })).gameId, 6);
+  assert.deepEqual(opened, [6]);
+});
+
 test('a history page that reports an error rejects, so the figure hides and the next Home render retries', async () => {
   let locked = true;
   const calls = [];

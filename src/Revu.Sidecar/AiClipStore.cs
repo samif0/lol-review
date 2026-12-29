@@ -24,13 +24,18 @@ public sealed record AiClipSuggestion(string Id, long ObjectiveId, string Object
 /// <param name="Todo">Objectives this search still has to go through, the current one first.</param>
 /// <param name="Searched">Objectives this game has been searched for.</param>
 /// <param name="StatusAt">When the status last changed; a decision on a clip leaves it alone. 0 when it was never noted.</param>
+/// <param name="MarkedReviewed">What going through every clip did to the game: true marked it reviewed, false found it
+/// reviewed already, null means it has not happened yet (or was taken back).</param>
 public sealed record AiClipGame(long GameId, long ObjectiveId, string Objective, string Status, string Reason,
     int Attempts, long UpdatedAt, IReadOnlyList<AiClipSuggestion> Clips,
-    IReadOnlyList<long>? Todo = null, IReadOnlyList<long>? Searched = null, long StatusAt = 0)
+    IReadOnlyList<long>? Todo = null, IReadOnlyList<long>? Searched = null, long StatusAt = 0, bool? MarkedReviewed = null)
 {
     // 4.9.0 searched one objective per game and stored neither list.
     public IReadOnlyList<long> Remaining() => Todo ?? (AiClipStatus.IsActive(Status) ? [ObjectiveId] : []);
     public IReadOnlyList<long> Finished() => Searched ?? (Status == AiClipStatus.Done ? [ObjectiveId] : []);
+
+    /// <summary>The player decided on every clip, and no search is about to add more.</summary>
+    public bool WentThrough() => Clips.Count > 0 && !AiClipStatus.IsActive(Status) && Clips.All(c => c.State != AiClipState.New);
 }
 
 /// <summary>
@@ -82,6 +87,20 @@ public sealed class AiClipStore(string path, ILogger<AiClipStore> logger, Func<l
             Clips = [.. g.Clips.Select(c => c.Id == clipId ? c with { State = state, BookmarkId = bookmarkId } : c)],
         });
         return game?.Clips.FirstOrDefault(c => c.Id == clipId);
+    }
+
+    /// <summary>Notes what became of the game's review. That is no activity of the player's, so the record keeps
+    /// its times and its place in the file.</summary>
+    public void SetMarkedReviewed(long gameId, bool? marked)
+    {
+        lock (_gate)
+        {
+            var games = Load();
+            var at = games.FindIndex(g => g.GameId == gameId);
+            if (at < 0 || games[at].MarkedReviewed == marked) return;
+            games[at] = games[at] with { MarkedReviewed = marked };
+            Save(games);
+        }
     }
 
     private List<AiClipGame> Load()

@@ -535,9 +535,9 @@ async function loadDashboard() {
   }
 }
 
-// A remake verdict changed (3.14.1): today's games, the review inbox and the
-// streak re-base. Refetch, but never while the player is mid-edit.
-window.addEventListener('revu:remake-updated', () => {
+// A remake verdict changed (3.14.1), or a game became reviewed through its AI clips: today's
+// games, the review inbox and the streak re-base. Refetch, but never while the player is mid-edit.
+for (const change of ['revu:remake-updated', 'revu:game-reviewed']) window.addEventListener(change, () => {
   let editing = false;
   try { editing = !!window.__revuActiveWork; } catch (_) { editing = false; }
   if (!editing) void loadDashboard();
