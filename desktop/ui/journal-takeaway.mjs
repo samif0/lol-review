@@ -8,7 +8,7 @@ import { APP_NAME } from './brand.mjs';
 export const FOLLOWTHROUGH_KEY = 'revu.journal.followthrough.v1';
 export const FOLLOWTHROUGH_ANSWERS = Object.freeze(['yes', 'partly', 'notyet']);
 export const FOLLOWTHROUGH_LIMIT = 50;
-/** At most this many get_review calls when the dashboard carries no lastTakeaway. */
+/** At most this many get_review calls when the dashboard carries no lastTakeaway. Reviews without a takeaway cost none. */
 export const TAKEAWAY_REVIEW_LOOKUPS = 3;
 export const TAKEAWAY_EMPTY = 'Write a takeaway in your next review.';
 
@@ -99,7 +99,7 @@ export async function findLastTakeaway({ dashboard = null, readSnapshot, lookups
   // and the next Home render tries again.
   if (text(page?.errorText)) throw new Error(text(page.errorText));
   const rows = (Array.isArray(page?.items) ? page.items : [])
-    .filter(row => row && row.hasReview === true && !row.isRemake && gameKey(row.gameId));
+    .filter(row => row && row.hasReview === true && row.hasTakeaway !== false && !row.isRemake && gameKey(row.gameId));
   for (const row of rows.slice(0, Math.max(0, lookups))) {
     let review = null;
     try {

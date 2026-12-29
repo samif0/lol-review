@@ -456,7 +456,8 @@ public sealed class GamesSnapshotBuilder
             // always open the Review page (mirrors GamesViewModel.OpenReview).
             Action: "open_review",
             IsRemake: game.IsRemake,
-            IsSkipped: isSkipped);
+            IsSkipped: isSkipped,
+            HasTakeaway: !string.IsNullOrWhiteSpace(game.ReviewNotes) || !string.IsNullOrWhiteSpace(game.FocusNext));
     }
 
     /// <summary>Mirror of GameDisplayItem.MetaLine: "GAMEMODE  ·  DATE  ·  DURATION".</summary>

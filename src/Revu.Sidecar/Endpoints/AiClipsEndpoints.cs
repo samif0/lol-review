@@ -46,9 +46,9 @@ public static partial class SidecarEndpoints
         });
 
         // POST /api/ai-clips/drop { gameId, clipId, dropped }: dropped false brings it back.
-        app.MapPost("/api/ai-clips/drop", (AiClipsDropBody body, AiClipWorker worker) =>
+        app.MapPost("/api/ai-clips/drop", async (AiClipsDropBody body, AiClipWorker worker) =>
             body is null || body.GameId <= 0 || string.IsNullOrWhiteSpace(body.ClipId)
                 ? Results.BadRequest(new { error = "gameId and clipId required" })
-                : Results.Json(worker.Drop(body.GameId, body.ClipId, body.Dropped), jsonOptions));
+                : Results.Json(await worker.DropAsync(body.GameId, body.ClipId, body.Dropped), jsonOptions));
     }
 }

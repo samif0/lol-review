@@ -11,6 +11,7 @@ namespace Revu.Sidecar;
 /// Finds clips for the player's active objectives, one game at a time: on the player's click, or by itself once a
 /// match's recording is saved. It waits while League is in champ select or a game, and stops reading
 /// video the moment one starts. Suggestions are only stored; a clip file is cut when the player keeps one.
+/// Once every clip of a game is kept or dropped, the game counts as reviewed.
 /// </summary>
 public sealed class AiClipWorker
 {
@@ -37,7 +38,7 @@ public sealed class AiClipWorker
     private readonly ILogger<AiClipWorker> _logger;
 
     private readonly Channel<long> _queue = Channel.CreateUnbounded<long>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly SemaphoreSlim _keep = new(1, 1);
+    private readonly SemaphoreSlim _keep = new(1, 1), _review = new(1, 1);
     private readonly object _gate = new();
     private (long GameId, CancellationTokenSource Stop, AiClipProgress Progress)? _running;
     private (string Token, AiClipAccess Access, DateTime Until)? _access;
@@ -86,6 +87,13 @@ public sealed class AiClipWorker
             if (game.UpdatedAt >= recent && game.Attempts < MaxAttempts) _queue.Writer.TryWrite(game.GameId);
             else Finish(game.GameId, AiClipStatus.Failed, "interrupted");
         }
+        // Games the player went through before Revu marked them, or whose mark could not be saved.
+        var through = _store.Snapshot().Where(g => g.MarkedReviewed is null && g.WentThrough()).Select(g => g.GameId).ToList();
+        if (through.Count > 0) _work.TryRun("ai-clips-reviewed", async () =>
+        {
+            foreach (var gameId in through) await MarkReviewedAsync(gameId, decided: false, tell: false).ConfigureAwait(false);
+            _hub.Publish("gameReviewed", new { gameId = 0L, reviewed = true }); // open pages read their games again once
+        });
         _ = Task.Run(() => DispatchAsync(_work.Stopping));
     }
 
@@ -178,18 +186,54 @@ public sealed class AiClipWorker
                 words.Length > 0 ? words : clip.Objective, "", objective?.Id,
                 sourceKey: $"aiclip:{gameId}:{clip.Id}", reviewDrafts: _drafts).ConfigureAwait(false);
             _store.SetState(gameId, clipId, AiClipState.Kept, bookmarkId);
+            await MarkReviewedAsync(gameId, decided: true).ConfigureAwait(false);
             return new(true, BookmarkId: bookmarkId);
         }
         finally { _keep.Release(); }
     }
 
     /// <summary>Drop a suggestion, or bring a dropped one back. A kept clip is deleted like any other clip.</summary>
-    public Reply Drop(long gameId, string clipId, bool dropped)
+    public async Task<Reply> DropAsync(long gameId, string clipId, bool dropped)
     {
         var clip = _store.Get(gameId)?.Clips.FirstOrDefault(c => c.Id == clipId);
         if (clip is null || clip.State == AiClipState.Kept) return new(false, "not_found");
         _store.SetState(gameId, clipId, dropped ? AiClipState.Dropped : AiClipState.New, null);
+        await (dropped ? MarkReviewedAsync(gameId, decided: true) : UnmarkReviewedAsync(gameId)).ConfigureAwait(false);
         return new(true);
+    }
+
+    /// <summary>Marks the game reviewed once the player has been through all of its clips. Without a decision
+    /// (<paramref name="decided"/> false: a search ended, or Revu started) only the first time, so a review the
+    /// player deleted stays deleted. A player who requires notes to finish a review still has to write them.</summary>
+    private Task MarkReviewedAsync(long gameId, bool decided, bool tell = true) => ReviewAsync(gameId, async game =>
+    {
+        if (!game.WentThrough() || (!decided && game.MarkedReviewed is not null)) return;
+        if ((await _config.LoadAsync().ConfigureAwait(false)).RequireReviewNotes) return;
+        await _ensureBackedUp().ConfigureAwait(false);
+        var marked = await _games.MarkReviewedAsync(gameId).ConfigureAwait(false);
+        _store.SetMarkedReviewed(gameId, marked || game.MarkedReviewed == true);
+        if (marked && tell) _hub.Publish("gameReviewed", new { gameId, reviewed = true });
+    });
+
+    /// <summary>A dropped clip came back, so the game waits again, unless the player reviewed it themselves.</summary>
+    private Task UnmarkReviewedAsync(long gameId) => ReviewAsync(gameId, async game =>
+    {
+        if (game.MarkedReviewed == true)
+        {
+            await _ensureBackedUp().ConfigureAwait(false);
+            if (await _games.UnmarkReviewedAsync(gameId).ConfigureAwait(false)) _hub.Publish("gameReviewed", new { gameId, reviewed = false });
+        }
+        _store.SetMarkedReviewed(gameId, null);
+    });
+
+    /// <summary>One change at a time, on the record as it is then. The decision on the clip is saved already, so a
+    /// failure here only leaves the game as it was; the next start tries a missing mark again.</summary>
+    private async Task ReviewAsync(long gameId, Func<AiClipGame, Task> change)
+    {
+        await _review.WaitAsync().ConfigureAwait(false);
+        try { if (_store.Get(gameId) is { } game) await change(game).ConfigureAwait(false); }
+        catch (Exception ex) { _logger.LogWarning(ex, "AI clips: the review state of game {GameId} could not be saved", gameId); }
+        finally { _review.Release(); }
     }
 
     /// <summary>What this account may do. An unreachable server reads as not allowed.</summary>
@@ -243,7 +287,7 @@ public sealed class AiClipWorker
             var todo = objectives.Where(o => !searched.Contains(o.Id)).ToList();
             if (todo.Count == 0) todo = [.. objectives];
             return new AiClipGame(gameId, todo[0].Id, todo[0].Title, AiClipStatus.Queued, "", 0, 0, g?.Clips ?? [],
-                [.. todo.Select(o => o.Id)], searched);
+                [.. todo.Select(o => o.Id)], searched, MarkedReviewed: g?.MarkedReviewed);
         });
         if (queued)
         {
@@ -347,6 +391,8 @@ public sealed class AiClipWorker
         finally
         {
             lock (_gate) _running = null;
+            // The player may have decided on every clip while the search was still looking for more.
+            await MarkReviewedAsync(gameId, decided: false).ConfigureAwait(false);
         }
     }
 

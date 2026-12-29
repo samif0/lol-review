@@ -336,10 +336,10 @@ window.addEventListener('revu:vod-linked', event => {
   }
 });
 
-// A remake verdict changed (startup check, Match-V5, or the Review toggle): the
-// server owns labels and the queue, so refetch the current view. The queue may
-// have changed too, so its count waits for the next queue load.
-window.addEventListener('revu:remake-updated', () => {
+// A remake verdict changed (startup check, Match-V5, or the Review toggle), or a game
+// became reviewed through its AI clips: the server owns labels and the queue, so refetch
+// the current view. The queue may have changed too, so its count waits for the next queue load.
+for (const change of ['revu:remake-updated', 'revu:game-reviewed']) window.addEventListener(change, () => {
   if (_view !== 'queue') { _queueIds = null; renderSeg(); }
   if (!_loading) void loadView(_view);
 });

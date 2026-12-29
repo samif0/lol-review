@@ -15,9 +15,7 @@ public sealed partial class GameRepository
     private static string HasText(string column) =>
         $"TRIM(COALESCE({column}, ''), ' ' || char(9, 10, 11, 12, 13)) != ''";
 
-    // The per-row persisted-review test the library labels use.
-    private static readonly string HasPersistedReviewSql = $@"(COALESCE(rating, 0) > 0
-                                       OR {HasText("review_notes")}
+    private static readonly string HasReviewTextSql = $@"({HasText("review_notes")}
                                        OR {HasText("mistakes")}
                                        OR {HasText("went_well")}
                                        OR {HasText("focus_next")}
@@ -26,6 +24,9 @@ public sealed partial class GameRepository
                                        OR {HasText("within_control")}
                                        OR {HasText("attribution")}
                                        OR {HasText("personal_contribution")})";
+
+    // The per-row persisted-review test the library labels use.
+    private static readonly string HasPersistedReviewSql = $"(COALESCE(rating, 0) > 0 OR {HasReviewTextSql})";
 
     // Skipped from the review queue (session_log.is_skipped), the marker the queue reads.
     private const string IsSkippedSql = @"EXISTS (

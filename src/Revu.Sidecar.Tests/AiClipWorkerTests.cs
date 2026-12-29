@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Revu.Core.Data.Repositories;
 using Revu.Core.Models;
@@ -70,6 +71,7 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
     private AiClipWorker _worker = null!;
     private long _objectiveId;
     private volatile bool _playing;
+    private readonly SidecarEventHub _hub = new();
 
     public AiClipWorkerTests()
     {
@@ -101,7 +103,7 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
 
     private AiClipWorker NewWorker(SidecarBackgroundWork? work = null) => new(_store, _server, _frames, new AiClipFinder(_server, NullLogger<AiClipFinder>.Instance),
         _scope.Games, _scope.Vod, _scope.Objectives, _scope.Evidence, _scope.ReviewDrafts, new GameEventsRepository(_scope.ConnectionFactory),
-        _clips, _scope.Config, () => Task.CompletedTask, () => _playing, new SidecarEventHub(), work ?? _work, NullLogger<AiClipWorker>.Instance)
+        _clips, _scope.Config, () => Task.CompletedTask, () => _playing, _hub, work ?? _work, NullLogger<AiClipWorker>.Instance)
     {
         Settle = TimeSpan.Zero,
         PollEvery = TimeSpan.FromMilliseconds(10),
@@ -150,21 +152,139 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         Assert.Equal("Never stand in W range", bookmark.Note);
         Assert.Equal(_objectiveId, bookmark.ObjectiveId);
         Assert.Equal(AiClipState.Kept, _store.Get(GameId)!.Clips[0].State);
-        Assert.False(_worker.Drop(GameId, clip.Id, true).Ok);
+        Assert.False((await _worker.DropAsync(GameId, clip.Id, true)).Ok);
     }
 
     [Fact]
     public async Task SearchingAgain_NeverOffersADecidedMomentTwice()
     {
         var clip = (await FoundAsync()).Clips[0];
-        Assert.True(_worker.Drop(GameId, clip.Id, true).Ok);
+        Assert.True((await _worker.DropAsync(GameId, clip.Id, true)).Ok);
 
         await _worker.FindAsync(GameId, null, CancellationToken.None);
         var game = await WaitAsync(AiClipStatus.Done);
 
         Assert.Equal([(100, AiClipState.Dropped), (200, AiClipState.New)], game.Clips.Select(c => (c.AtS, c.State)));
-        Assert.True(_worker.Drop(GameId, clip.Id, false).Ok);
+        Assert.True((await _worker.DropAsync(GameId, clip.Id, false)).Ok);
         Assert.Equal(AiClipState.New, _store.Get(GameId)!.Clips[0].State);
+    }
+
+    /// <summary>What the review queue says: a reviewed game has left it.</summary>
+    private async Task<bool> ReviewedAsync() => (await _scope.Games.GetUnreviewedGamesAsync(days: 3650)).All(g => g.GameId != GameId);
+
+    private async Task WaitReviewedAsync()
+    {
+        for (var i = 0; i < 500 && !await ReviewedAsync(); i++) await Task.Delay(20);
+        Assert.True(await ReviewedAsync());
+    }
+
+    private AiClipSuggestion Clip(string id, string state) => new(id, _objectiveId, "Trade when they miss", 100, 85, 110, 90, state);
+
+    [Fact]
+    public async Task TheLastDecision_MarksTheGameReviewed_AndTellsOpenPages()
+    {
+        var (events, subscription) = _hub.Subscribe();
+        using var _ = subscription;
+        var clips = (await FoundAsync()).Clips;
+
+        Assert.True((await _worker.KeepAsync(GameId, clips[0].Id, "Never stand in W range", CancellationToken.None)).Ok);
+        Assert.False(await ReviewedAsync()); // one is still to look at
+        Assert.True((await _worker.DropAsync(GameId, clips[1].Id, true)).Ok);
+
+        Assert.True(await ReviewedAsync());
+        Assert.Equal((1, ""), ((await _scope.Games.GetAsync(GameId))!.Rating, (await _scope.Games.GetAsync(GameId))!.ReviewNotes));
+        var told = new List<string>();
+        while (events.TryRead(out var e)) if (e.Type == "gameReviewed") told.Add(JsonSerializer.Serialize(e.Payload));
+        Assert.Equal("""{"gameId":4242,"reviewed":true}""", Assert.Single(told));
+    }
+
+    [Fact]
+    public async Task Undo_MakesTheGameWaitAgain_ButNeverTouchesThePlayersOwnReview()
+    {
+        var clips = (await FoundAsync()).Clips;
+        foreach (var clip in clips) await _worker.DropAsync(GameId, clip.Id, true);
+        Assert.True(await ReviewedAsync());
+
+        await _worker.DropAsync(GameId, clips[1].Id, false);
+        Assert.False(await ReviewedAsync());
+
+        // Decided again, and then reviewed by hand: that review is the player's.
+        await _worker.DropAsync(GameId, clips[1].Id, true);
+        await _scope.Games.UpdateReviewAsync(GameId, new GameReview { Rating = 1, Notes = "Track the jungler." });
+        await _worker.DropAsync(GameId, clips[1].Id, false);
+        Assert.Equal((1, "Track the jungler."), ((await _scope.Games.GetAsync(GameId))!.Rating, (await _scope.Games.GetAsync(GameId))!.ReviewNotes));
+    }
+
+    [Fact]
+    public async Task AGameReviewedBeforeItsClips_StaysReviewed_WhenAClipComesBack()
+    {
+        var clips = (await FoundAsync()).Clips;
+        await _scope.Games.UpdateReviewAsync(GameId, new GameReview { Rating = 1 }); // saved with nothing typed
+        foreach (var clip in clips) await _worker.DropAsync(GameId, clip.Id, true);
+        await _worker.DropAsync(GameId, clips[0].Id, false);
+
+        Assert.True(await ReviewedAsync());
+    }
+
+    [Fact]
+    public async Task WhileASearchStillLooks_TheGameWaits_AndIsMarkedWhenItEnds()
+    {
+        var second = await AddObjectiveAsync("Track the jungler");
+        _server.NotVisible = "Track the jungler";
+        _playing = true; // the search cannot go on yet
+        _store.Update(GameId, _ => new AiClipGame(GameId, second, "Track the jungler", AiClipStatus.Queued, "", 0, 0,
+            [Clip("a", AiClipState.New)], [second], [_objectiveId]));
+        _worker.Start();
+
+        await _worker.DropAsync(GameId, "a", true);
+        Assert.False(await ReviewedAsync()); // more clips may come
+
+        _playing = false;
+        await WaitAsync(AiClipStatus.Done);
+        await WaitReviewedAsync();
+    }
+
+    [Fact]
+    public async Task GamesGoneThroughBefore_AreMarkedAtTheNextStart_Once()
+    {
+        _store.Update(GameId, _ => new AiClipGame(GameId, _objectiveId, "Trade when they miss", AiClipStatus.Done, "", 0, 0,
+            [Clip("a", AiClipState.Kept), Clip("b", AiClipState.Dropped)]));
+        var before = _store.Get(GameId)!;
+        _worker.Start();
+        await WaitReviewedAsync();
+        for (var i = 0; i < 200 && _store.Get(GameId)!.MarkedReviewed is null; i++) await Task.Delay(10);
+        // Not a decision: the clips page would list a game with a new time again.
+        Assert.Equal((before.UpdatedAt, before.StatusAt, true), (_store.Get(GameId)!.UpdatedAt, _store.Get(GameId)!.StatusAt, _store.Get(GameId)!.MarkedReviewed));
+
+        // The player deletes that review. Neither a restart nor a search that finds nothing new brings it back.
+        await _scope.Games.UpdateReviewAsync(GameId, new GameReview());
+        for (var i = 0; i < 200 && _work.HasOutstandingWork; i++) await Task.Delay(10);
+        _worker = NewWorker();
+        _worker.Start();
+        _server.NotVisible = "Trade when they miss";
+        await _worker.FindAsync(GameId, null, CancellationToken.None);
+        await WaitAsync(AiClipStatus.Done);
+        for (var i = 0; i < 200 && _work.HasOutstandingWork; i++) await Task.Delay(10);
+        Assert.False(await ReviewedAsync());
+    }
+
+    [Fact]
+    public async Task ClipsAlone_DoNotFinishAReview_ThatNeedsNotes()
+    {
+        _scope.Config.Current.RequireReviewNotes = true;
+        foreach (var clip in (await FoundAsync()).Clips) await _worker.DropAsync(GameId, clip.Id, true);
+
+        Assert.False(await ReviewedAsync());
+    }
+
+    [Fact]
+    public async Task AGameWithoutClips_IsNotReviewed()
+    {
+        _server.NotVisible = "Trade when they miss";
+        Assert.Empty((await FoundAsync()).Clips);
+        for (var i = 0; i < 200 && _work.HasOutstandingWork; i++) await Task.Delay(10);
+
+        Assert.False(await ReviewedAsync());
     }
 
     private Task<long> AddObjectiveAsync(string title, string phase = ObjectivePhases.InGame) => _scope.Objectives.CreateWithPhasesAsync(title, "", "primary", "", "",
