@@ -112,8 +112,8 @@ VOD_HLS = "1"
 # finding"). The ops_flags row ai_clips = '0' holds it off without a deploy. The
 # caps count requests to Anthropic per UTC day, per account and in total.
 AI_CLIPS = "1"
-AI_CLIPS_USER_DAILY_REQUESTS = "100"
-AI_CLIPS_DAILY_REQUESTS = "150"
+AI_CLIPS_USER_DAILY_REQUESTS = "350"
+AI_CLIPS_DAILY_REQUESTS = "400"
 
 [[d1_databases]]
 binding = "DB"
