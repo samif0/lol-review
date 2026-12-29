@@ -18,6 +18,8 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         public Exception? Error { get; set; }
         /// <summary>The learning objective the AI gives no usable answer for.</summary>
         public string? Unanswered { get; set; }
+        /// <summary>The learning objective no recording can show.</summary>
+        public string? NotVisible { get; set; }
         public List<string> Asked { get; } = [];
 
         public Task<AiClipAccess> GetAccessAsync(string token, CancellationToken ct) =>
@@ -26,7 +28,7 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         {
             lock (Asked) Asked.Add(objective);
             if (objective == Unanswered) throw new AiClipException(AiClipErrorKind.NoAnswer, "422");
-            return Error is null ? Task.FromResult(new AiClipPlan(true, false, "counts", 0, 350, 5, "best", 5)) : throw Error;
+            return Error is null ? Task.FromResult(new AiClipPlan(objective != NotVisible, false, "counts", 0, 350, 5, "best", 5)) : throw Error;
         }
         public Task<IReadOnlyList<double>> ScanAsync(AiClipGoal goal, IReadOnlyList<AiClipFrame> frames, IReadOnlyList<AiClipEvent> events,
             string token, CancellationToken ct) => Task.FromResult<IReadOnlyList<double>>([100, 200]);
@@ -165,20 +167,31 @@ public sealed class AiClipWorkerTests : IAsyncLifetime
         Assert.Equal(AiClipState.New, _store.Get(GameId)!.Clips[0].State);
     }
 
-    private Task<long> AddObjectiveAsync(string title) => _scope.Objectives.CreateWithPhasesAsync(title, "", "primary", "", "",
-        practicePre: false, practiceIn: true, practicePost: false);
+    private Task<long> AddObjectiveAsync(string title, string phase = ObjectivePhases.InGame) => _scope.Objectives.CreateWithPhasesAsync(title, "", "primary", "", "",
+        practicePre: phase == ObjectivePhases.PreGame, practiceIn: phase == ObjectivePhases.InGame, practicePost: phase == ObjectivePhases.PostGame);
 
-    [Fact]
-    public async Task Find_SearchesEveryInGameObjective()
+    [Theory]
+    [InlineData(false)] // from Find clips
+    [InlineData(true)]  // by itself, once the recording is saved
+    public async Task ASearch_CoversEveryActiveObjective_WhateverPhaseItIsPracticedIn(bool byItself)
     {
-        var second = await AddObjectiveAsync("Track the jungler");
-        await _scope.Objectives.CreateWithPhasesAsync("Plan the lane", "", "primary", "", "", practicePre: true, practiceIn: false, practicePost: false);
+        var fights = await AddObjectiveAsync("Review mid game fights", ObjectivePhases.PostGame);
+        var plan = await AddObjectiveAsync("Sleep before the first queue", ObjectivePhases.PreGame);
+        await _scope.Objectives.SetChampionsForObjectiveAsync(await AddObjectiveAsync("Someone else's combo"), ["Yasuo"]);
+        await _scope.Objectives.SetPriorityAsync(fights);
+        _server.NotVisible = "Sleep before the first queue";
 
-        var game = await FoundAsync();
+        _worker.Start();
+        if (byItself) _worker.OnRecordingSaved(GameId);
+        else Assert.True((await _worker.FindAsync(GameId, null, CancellationToken.None)).Ok);
+        var game = await WaitAsync(AiClipStatus.Done);
 
-        Assert.Equal(["Trade when they miss", "Track the jungler"], _server.Asked.Order(StringComparer.Ordinal).Reverse());
-        Assert.Equal([2, 2], game.Clips.GroupBy(c => c.ObjectiveId).Select(g => g.Count()));
-        Assert.Contains(game.Clips, c => c.ObjectiveId == second && c.Objective == "Track the jungler");
+        Assert.Equal("Review mid game fights", _server.Asked[0]); // the main one first
+        Assert.Equal(["Review mid game fights", "Sleep before the first queue", "Trade when they miss"], _server.Asked.Order(StringComparer.Ordinal));
+        Assert.Equal([(fights, 2), (_objectiveId, 2)], game.Clips.GroupBy(c => c.ObjectiveId).Select(g => (g.Key, g.Count())).OrderByDescending(g => g.Key));
+        Assert.Contains(game.Clips, c => c.ObjectiveId == fights && c.Objective == "Review mid game fights");
+        // One that no recording can show costs the others nothing and is not asked for again.
+        Assert.Equal([_objectiveId, fights, plan], game.Finished().Order());
         Assert.Equal(("", 0), (game.Reason, (await _worker.GetStatusAsync(GameId, CancellationToken.None)).More));
     }
 

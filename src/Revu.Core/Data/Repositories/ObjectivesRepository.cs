@@ -421,7 +421,7 @@ public sealed class ObjectivesRepository : IObjectivesRepository
         return await ReadObjectivesAsync(cmd);
     }
 
-    public async Task<IReadOnlyList<ObjectiveSummary>> GetActiveByPhaseAsync(string phase, string? championName = null)
+    public Task<IReadOnlyList<ObjectiveSummary>> GetActiveByPhaseAsync(string phase, string? championName = null)
     {
         var normalized = ObjectivePhases.Normalize(phase);
         // Map to the specific bool column. No dynamic SQL — we validate the
@@ -432,7 +432,15 @@ public sealed class ObjectivesRepository : IObjectivesRepository
             ObjectivePhases.PostGame => "practice_postgame",
             _                        => "practice_ingame",
         };
+        return ReadActiveAsync($"AND o.{column} = 1", championName);
+    }
 
+    public Task<IReadOnlyList<ObjectiveSummary>> GetActiveForChampionAsync(string? championName) =>
+        ReadActiveAsync("", championName);
+
+    /// <param name="phaseFilter">Fixed SQL from the callers above, never user input.</param>
+    private async Task<IReadOnlyList<ObjectiveSummary>> ReadActiveAsync(string phaseFilter, string? championName)
+    {
         using var conn = _factory.CreateConnection();
         using var cmd = conn.CreateCommand();
 
@@ -442,9 +450,9 @@ public sealed class ObjectivesRepository : IObjectivesRepository
         if (string.IsNullOrEmpty(championName))
         {
             cmd.CommandText = $"""
-                SELECT * FROM objectives
-                WHERE status = 'active' AND {column} = 1
-                ORDER BY is_priority DESC, type ASC, created_at ASC
+                SELECT o.* FROM objectives o
+                WHERE o.status = 'active' {phaseFilter}
+                ORDER BY o.is_priority DESC, o.type ASC, o.created_at ASC
                 """;
         }
         else
@@ -454,7 +462,7 @@ public sealed class ObjectivesRepository : IObjectivesRepository
             var sameChampion = ChampionSql.Matches(cmd, "oc.champion_name", "@championName", championName);
             cmd.CommandText = $"""
                 SELECT o.* FROM objectives o
-                WHERE o.status = 'active' AND o.{column} = 1
+                WHERE o.status = 'active' {phaseFilter}
                   AND (
                         NOT EXISTS (SELECT 1 FROM objective_champions oc WHERE oc.objective_id = o.id)
                      OR EXISTS (SELECT 1 FROM objective_champions oc

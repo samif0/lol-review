@@ -295,6 +295,44 @@ public sealed class AiClipSessionReaderTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AFinishedSearchThatLeftOutAnObjective_IsOfferedAgain_ForTheSessionOnly()
+    {
+        async Task<IEnumerable<(long, string, string)>> SearchesAsync() =>
+            (await Reader().ReadAsync()).Games.Select(g => (g.GameId, g.Search, g.Reason));
+        async Task CreatedAsync(long objectiveId, double hoursAgo)
+        {
+            using var conn = _scope.ConnectionFactory.CreateConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE objectives SET created_at = @at WHERE id = @id";
+            cmd.Parameters.AddWithValue("@at", Now.AddHours(-hoursAgo).ToUnixTimeSeconds());
+            cmd.Parameters.AddWithValue("@id", objectiveId);
+            Assert.Equal(1, await cmd.ExecuteNonQueryAsync());
+        }
+        var positioning = await ObjectiveAsync("Watch the support");
+        var fights = await _scope.Objectives.CreateWithPhasesAsync("Review mid game fights", "", "primary", "", "",
+            practicePre: false, practiceIn: false, practicePost: true);
+        await CreatedAsync(positioning, hoursAgo: 100);
+        await CreatedAsync(fights, hoursAgo: 100);
+        foreach (var (gameId, hoursAgo) in new[] { (90, 30.0), (91, 2.0), (92, 1.0) }) await SeedAsync(gameId, hoursAgo);
+        await SeedAsync(93, endedHoursAgo: 0.1, recording: false);
+        foreach (var gameId in new long[] { 90, 91, 92, 93 }) // searched before post-game objectives counted
+            _store.Update(gameId, _ => new AiClipGame(gameId, positioning, "", AiClipStatus.Done, "none", 0, 0, [Clip(positioning, 100)], [],
+                gameId == 92 ? [positioning, fights] : [positioning]));
+        SignIn();
+
+        // Only 91 lacks something that can be searched for now. The day before would use up the daily limit.
+        Assert.Equal([(93, AiClipStatus.Done, "none"), (92, AiClipStatus.Done, "none"), (91, AiClipSessionGameDto.Missed, ""), (90, AiClipStatus.Done, "none")],
+            await SearchesAsync());
+        SignIn(valid: false);
+        Assert.Contains((91, AiClipSessionGameDto.Missed, "needs_login"), await SearchesAsync());
+
+        // An objective taken up after the game was never missing from its search.
+        SignIn();
+        await CreatedAsync(fights, hoursAgo: 0.5);
+        Assert.Contains((91, AiClipStatus.Done, "none"), await SearchesAsync());
+    }
+
+    [Fact]
     public async Task AnEarlierGameWhoseSearchStopped_StaysUntilNothingIsLeftToLookFor()
     {
         var (first, second) = (await ObjectiveAsync("Crash the wave"), await ObjectiveAsync("Track the jungler"));

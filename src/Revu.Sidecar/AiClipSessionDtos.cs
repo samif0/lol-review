@@ -37,7 +37,8 @@ public sealed record AiClipSessionGameDto(
 {
     /// <summary>The game just ended: its recording is still being saved, and its search starts by itself after that.</summary>
     public const string Soon = "soon";
-    /// <summary>The search that starts by itself never did, for example because the sign-in had run out.</summary>
+    /// <summary>The search that starts by itself never did, for example because the sign-in had run out, or it left
+    /// out an objective.</summary>
     public const string Missed = "missed";
 }
 

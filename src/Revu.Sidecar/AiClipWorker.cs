@@ -8,7 +8,7 @@ using Revu.Core.Services;
 namespace Revu.Sidecar;
 
 /// <summary>
-/// Finds clips for the player's in-game objectives, one game at a time: on the player's click, or by itself once a
+/// Finds clips for the player's active objectives, one game at a time: on the player's click, or by itself once a
 /// match's recording is saved. It waits while League is in champ select or a game, and stops reading
 /// video the moment one starts. Suggestions are only stored; a clip file is cut when the player keeps one.
 /// </summary>
@@ -105,7 +105,7 @@ public sealed class AiClipWorker
     }
 
     /// <summary>The player asked for clips. <paramref name="objectiveId"/> null = every active
-    /// in-game objective this game was not searched for yet, or all of them again when there is none left.</summary>
+    /// objective this game was not searched for yet, or all of them again when there is none left.</summary>
     public async Task<Reply> FindAsync(long gameId, long? objectiveId, CancellationToken ct)
     {
         if (!(await ClipShareLinks.SessionAsync(_config).ConfigureAwait(false)).SignedIn) return new(false, "needs_login");
@@ -253,11 +253,13 @@ public sealed class AiClipWorker
         return new(true);
     }
 
-    /// <summary>The active in-game objectives that apply to this game's champion, the main one first.</summary>
+    /// <summary>Every active objective that applies to this game's champion, the main one first. The phase it is
+    /// practiced in does not matter: "Review mid game fights" is post-game work about what happened in the game.
+    /// The plan step turns down an objective that no recording can show.</summary>
     private async Task<IReadOnlyList<ObjectiveSummary>> ObjectivesAsync(long gameId)
     {
         if (await _games.GetAsync(gameId).ConfigureAwait(false) is not { } game) return [];
-        var active = await _objectives.GetActiveByPhaseAsync(ObjectivePhases.InGame, game.ChampionName).ConfigureAwait(false);
+        var active = await _objectives.GetActiveForChampionAsync(game.ChampionName).ConfigureAwait(false);
         return [.. active.OrderByDescending(o => o.IsPriority)];
     }
 
