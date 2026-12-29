@@ -142,6 +142,31 @@ public sealed class ObjectivesRepositoryPhaseTests
     }
 
     [Fact]
+    public async Task GetActiveForChampionAsync_ReturnsEveryPhase_TheMainOneFirst_AndKeepsTheChampionRule()
+    {
+        using var scope = new TestDatabaseScope();
+        await scope.InitializeAsync();
+        Task<long> Create(string title, bool pre = false, bool ingame = false, bool post = false) =>
+            scope.Objectives.CreateWithPhasesAsync(title, "", "primary", "", "", practicePre: pre, practiceIn: ingame, practicePost: post);
+        var pre = await Create("Pre", pre: true);
+        var ingame = await Create("In", ingame: true);
+        var post = await Create("Post", post: true);
+        var yasuo = await Create("Yasuo only", post: true);
+        await scope.Objectives.SetChampionsForObjectiveAsync(yasuo, ["Yasuo"]);
+        await scope.Objectives.MarkCompleteAsync(await Create("Completed", ingame: true));
+        await scope.Objectives.SetPriorityAsync(post);
+
+        var forLucian = await scope.Objectives.GetActiveForChampionAsync("Lucian");
+        var forYasuo = await scope.Objectives.GetActiveForChampionAsync("Yasuo");
+        var forAnyone = await scope.Objectives.GetActiveForChampionAsync(null);
+
+        Assert.Equal(post, forLucian[0].Id);
+        Assert.Equal([pre, ingame, post], forLucian.Select(o => o.Id).Order());
+        Assert.Equal([pre, ingame, post, yasuo], forYasuo.Select(o => o.Id).Order());
+        Assert.Equal([pre, ingame, post, yasuo], forAnyone.Select(o => o.Id).Order());
+    }
+
+    [Fact]
     public async Task GetActiveByPhaseAsync_ExcludesCompletedObjectives()
     {
         using var scope = new TestDatabaseScope();

@@ -12,7 +12,7 @@ const PROBLEMS = {
   unavailable: 'AI clips are switched off right now.',
   busy: 'The AI is busy right now. Try again in a few minutes.',
   no_recording: 'This game has no recording on this computer.',
-  no_objective: 'Add a learning objective you practise in game first.',
+  no_objective: 'No active learning objective applies to this game. Add one first.',
   video: 'The recording could not be read.',
   interrupted: 'The search was interrupted.',
   save_failed: 'The clip could not be saved. Try again.',

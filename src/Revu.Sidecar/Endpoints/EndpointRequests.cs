@@ -342,7 +342,7 @@ internal sealed record MatchupNotesBody(long Id, string? Prior, string? Observed
 
 internal sealed record MatchupIdBody(long Id);
 
-// AI clip finding: objectiveId null = the game's main in-game objective.
+// AI clip finding: objectiveId null = every active objective the game was not searched for yet.
 internal sealed record AiClipsFindBody(long GameId, long? ObjectiveId = null);
 internal sealed record AiClipsGameBody(long GameId);
 internal sealed record AiClipsKeepBody(long GameId, string? ClipId, string? Note = null);

@@ -124,6 +124,12 @@ public interface IObjectivesRepository
     /// </summary>
     Task<IReadOnlyList<ObjectiveSummary>> GetActiveByPhaseAsync(string phase, string? championName = null);
 
+    /// <summary>
+    /// Every active objective that applies to <paramref name="championName"/>, whatever phase it is
+    /// practiced in. Champion rule as in <see cref="GetActiveByPhaseAsync"/>.
+    /// </summary>
+    Task<IReadOnlyList<ObjectiveSummary>> GetActiveForChampionAsync(string? championName);
+
     // ── v2.15.0 champion gating ─────────────────────────────────────
 
     /// <summary>List champions the objective is scoped to. Empty list = all champions.</summary>

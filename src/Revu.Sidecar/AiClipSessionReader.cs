@@ -91,7 +91,7 @@ public sealed class AiClipSessionReader(
                     clips.Add((known ? objective.Rank : int.MaxValue, new(clip.Id, game.GameId, clip.ObjectiveId,
                         known ? objective.Title : clip.Objective, clip.AtS, clip.StartS, clip.EndS, clip.State)));
                 }
-                var state = await StateAsync(game, search, recording is not null, startsAlone, now);
+                var state = await StateAsync(game, search, session.Contains(game.GameId), recording is not null, startsAlone, now);
                 if (!session.Contains(game.GameId) && clips.Count == before && state == AiClipStatus.Done) continue;
                 gameDtos.Add(new(game.GameId, game.ChampionName, game.EnemyLaner, game.Win,
                     DateTimeOffset.FromUnixTimeSeconds(game.Timestamp).LocalDateTime.ToString("MMM dd, HH:mm"), EndOf(game),
@@ -132,12 +132,17 @@ public sealed class AiClipSessionReader(
 
     /// <summary>How far the game's search is. Without one, whether it still starts by itself, should have, or is up to
     /// the player. A game with no objective left to look for counts as done: that is the worker's own rule, and asking
-    /// it for such a game would search every objective a second time.</summary>
-    private async Task<string> StateAsync(GameStats game, AiClipGame? search, bool recorded, bool startsAlone, DateTimeOffset now)
+    /// it for such a game would search every objective a second time. A finished search of a game of this
+    /// session that left out an objective the player already had back then counts as missed. An older game stays done:
+    /// reopening days of games at once would use up the daily limit, and each one's own page offers what is left.</summary>
+    private async Task<string> StateAsync(GameStats game, AiClipGame? search, bool inSession, bool recorded, bool startsAlone, DateTimeOffset now)
     {
-        if (search is not null && (search.Status == AiClipStatus.Done || AiClipStatus.IsActive(search.Status))) return search.Status;
-        var wanted = await objectives.GetActiveByPhaseAsync(ObjectivePhases.InGame, game.ChampionName);
-        if (wanted.All(o => search?.Finished().Contains(o.Id) == true)) return AiClipStatus.Done;
+        if (search is not null && AiClipStatus.IsActive(search.Status)) return search.Status;
+        var left = (await objectives.GetActiveForChampionAsync(game.ChampionName))
+            .Where(o => search?.Finished().Contains(o.Id) != true).ToList();
+        if (left.Count == 0) return AiClipStatus.Done;
+        if (search?.Status == AiClipStatus.Done)
+            return inSession && startsAlone && recorded && left.Any(o => (o.CreatedAt ?? 0) <= EndOf(game)) ? AiClipSessionGameDto.Missed : AiClipStatus.Done;
         if (search is not null) return search.Status;
         if (!startsAlone) return "";
         if (now.ToUnixTimeSeconds() - EndOf(game) >= (long)SoonFor.TotalSeconds) return recorded ? AiClipSessionGameDto.Missed : "";
@@ -153,7 +158,8 @@ public sealed class AiClipSessionReader(
     private string ReasonNow(AiClipGame? search, string state, DateTimeOffset now)
     {
         var signedIn = config.HasValidRiotSession;
-        if (search is null) return state == AiClipSessionGameDto.Missed && !signedIn ? "needs_login" : "";
+        if (state == AiClipSessionGameDto.Missed) return signedIn ? "" : "needs_login";
+        if (search is null) return "";
         var since = search.Reason switch
         {
             "quota" => new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero),
