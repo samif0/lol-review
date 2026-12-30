@@ -559,3 +559,81 @@ test('unidentified recordings leave the finalizing state after the reconciliatio
   assert.equal(f.service.state, 'partial'); assert.equal(f.service.pending.size, 0);
   assert.match(f.service.message, /could not be identified/);
 });
+
+const GiB = 1024 ** 3;
+/** Comes in like an answer from disk or from a pipe: it is there at once, but waits until the event loop reads it. */
+const answer = () => new Promise(resolve => {
+  const { port1, port2 } = new MessageChannel();
+  port2.once('message', () => { port2.close(); resolve(); });
+  port1.postMessage(null);
+});
+/** Blocks this whole process inside such an answer, as a slow log write does, while the next one is on its way. When the
+ * process runs again, Node runs the overdue timers before it reads the answer that waits. */
+async function heldUp(milliseconds) {
+  await answer();
+  const onItsWay = answer();
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+  await onItsWay;
+}
+/** A running recording. `check(ask)` lets `ask` answer its next free-space check and returns the saved session once the
+ * service has acted on that. */
+async function recording(t, limit) {
+  let next = null;
+  const f = await fixture(t, { deadlines: { space: limit }, space: async () => {
+    const ask = next; next = null;
+    return ask ? ask() : 10 * GiB;
+  } });
+  await start(f);
+  const file = path.join(f.service.current.directory, 'session.json');
+  const check = async ask => {
+    await new Promise(resolve => { next = () => { resolve(); return ask(); }; void f.service.tick(); });
+    await settle(f.service);
+    return JSON.parse(await readFile(file, 'utf8'));
+  };
+  return { ...f, check };
+}
+const never = () => new Promise(() => {});
+
+test('Revu being held up while the free-space answer is on its way does not end a healthy recording', async t => {
+  // Each limit runs out during the hold-up. The second answer asks the disk once more after it, as the app does while a
+  // speed-up copy exists, so reading what already waits is not enough.
+  for (const [limit, holdUp, asksAgain] of [[100, 150, false], [550, 600, true]]) {
+    const f = await recording(t, limit);
+    const session = await f.check(async () => { await heldUp(holdUp); if (asksAgain) await answer(); return 10 * GiB; });
+    assert.equal(session.state, 'recording'); assert.equal(session.reason, null);
+    assert.equal(f.service.state, 'recording'); assert.deepEqual(f.calls, ['start']);
+  }
+});
+
+test('a disk that never answers the free-space check still stops the recording, also after a hold-up', async t => {
+  for (const ask of [never, async () => { await heldUp(150); return never(); }]) {
+    const f = await recording(t, 100), session = await f.check(ask);
+    assert.equal(session.reason, 'storage-unavailable'); assert.deepEqual(f.calls, ['start', 'stop']);
+    assert.equal(f.service.blocked, false); assert.equal(f.service.settings.enabled, true, 'later matches are still recorded');
+  }
+});
+
+test('too little free space still stops the recording, also after a hold-up', async t => {
+  for (const ask of [async () => 2 * GiB - 1, async () => { await heldUp(150); return 2 * GiB - 1; }]) {
+    const f = await recording(t, 100), session = await f.check(ask);
+    assert.equal(session.reason, 'low-disk'); assert.deepEqual(f.calls, ['start', 'stop']);
+  }
+});
+
+test('Revu being held up during the free-space check before a recording does not cost the match its recording', async t => {
+  let checks = 0;
+  const f = await fixture(t, { deadlines: { space: 550 }, space: async () => {
+    if (!checks++) { await heldUp(600); await answer(); }
+    return 10 * GiB;
+  } });
+  await start(f);
+  assert.ok(checks > 0); assert.equal(f.service.state, 'recording'); assert.deepEqual(f.calls, ['start']);
+});
+
+test('a stop that finished while Revu was held up is a clean stop and recording stays available', async t => {
+  const f = await fixture(t, { deadlines: { stop: 100 } }); await start(f);
+  f.driver.stop = async () => { await heldUp(150); f.callback(); };
+  f.context.lastEndedGameId = 501; await f.service.tick(); await settle(f.service);
+  assert.equal(f.service.blocked, false); assert.equal(f.service.state, 'saved');
+  assert.equal(f.registrations[0].complete, true);
+});
