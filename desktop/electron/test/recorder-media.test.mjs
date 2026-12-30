@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -95,20 +97,21 @@ test('a finished hybrid whose index never reached the disk gets its recording-ti
   }
 });
 
+// What ffprobe and ffmpeg say about a healthy 5 s recording, and the check's inputs for it.
+const videoFrame = '[Parsed_showinfo_0 @ 01] n: 0 pts: 0 pts_time:0\n';
+const probed = { stdout: JSON.stringify({ format: { duration: '5', format_name: 'mov,mp4,m4a,3gp,3g2,mj2' }, streams: [
+  { codec_type: 'video', codec_name: 'h264', width: 160, height: 90, avg_frame_rate: '30/1' },
+  { codec_type: 'audio', codec_name: 'aac', channels: 2, sample_rate: '48000' }] }) };
+const decoded = { stderr: `${videoFrame}[Parsed_ashowinfo_1 @ 02] n:0 pts:0 pts_time:0 nb_samples:1024` };
+const inputs = root => ({ file: path.join(root, 'capture.mp4'),
+  recorder: { ffmpegPath: path.join(root, 'ffmpeg.exe'), ffprobePath: path.join(root, 'ffprobe.exe') },
+  context: { root, video: { outputWidth: 160, outputHeight: 90, fps: 30 } },
+  result: { hasError: false, filePath: path.join(root, 'capture.mp4'), duration: 5000, reason: 0, splitCount: 0 } });
+
 test('validation reports the container layout, restores a lost index and rejects an unindexed file before running tools', async t => {
-  const root = await scratch(t);
-  const file = path.join(root, 'capture.mp4');
+  const { file, recorder, context, result } = inputs(await scratch(t));
   const runs = [];
-  const run = async (tool, args) => {
-    runs.push(tool);
-    if (args.includes('-show_entries')) return { stdout: JSON.stringify({ format: { duration: '5', format_name: 'mov,mp4,m4a,3gp,3g2,mj2' }, streams: [
-      { codec_type: 'video', codec_name: 'h264', width: 160, height: 90, avg_frame_rate: '30/1' },
-      { codec_type: 'audio', codec_name: 'aac', channels: 2, sample_rate: '48000' }] }) };
-    return { stdout: '', stderr: '[Parsed_showinfo_0 @ 01] n: 0 pts: 0 pts_time:0\n[Parsed_ashowinfo_1 @ 02] n:0 pts:0 pts_time:0 nb_samples:1024' };
-  };
-  const recorder = { ffmpegPath: path.join(root, 'ffmpeg.exe'), ffprobePath: path.join(root, 'ffprobe.exe') };
-  const context = { root, video: { outputWidth: 160, outputHeight: 90, fps: 30 } };
-  const result = { hasError: false, filePath: file, duration: 5000, reason: 0, splitCount: 0 };
+  const run = async (tool, args) => { runs.push(tool); return args.includes('-show_entries') ? probed : decoded; };
   for (const [bytes, container] of [[finished, 'progressive'], [recording, 'fragmented'],
     [layouts['placeholder flipped to mdat without moov'][0], 'fragmented']]) {
     await writeFile(file, bytes);
@@ -120,6 +123,95 @@ test('validation reports the container layout, restores a lost index and rejects
   await writeFile(file, layouts['no ftyp'][0]);
   await assert.rejects(validateRecorderMedia(recorder, context, result, undefined, run), { code: 'recording-media-invalid' });
   assert.equal(runs.length, 12);
+});
+
+// Stand-ins for the check's tools that run as real processes: what a tool wrote waits in its pipe until the event loop
+// reads it, and only a process can be ended. A silent one says nothing and ends by itself after 20 s, long after its limit.
+const standIn = `const { stdout, stderr, code = 0, silent } = JSON.parse(process.argv[1]);
+  if (stdout) fs.writeSync(1, stdout);
+  if (stderr) fs.writeSync(2, stderr);
+  if (silent) setTimeout(() => {}, 20_000);
+  process.exitCode = code;`;
+/** Checks a healthy file with one stand-in for each tool the check runs. `limit` replaces the tool's own limit, and
+ * `started` runs right after the tool was started. */
+async function checkWith(t, tools, signal) {
+  const { file, recorder, context, result } = inputs(await scratch(t)), children = [], limits = [];
+  await writeFile(file, finished);
+  const spawned = t.mock.method(ChildProcess.prototype, 'spawn');
+  const run = (_tool, _args, options) => {
+    const { limit = options.timeout, started, ...report } = tools[children.length];
+    const answer = runRecorderTool(process.execPath, ['-e', standIn, JSON.stringify(report)], { ...options, timeout: limit });
+    limits.push(options.timeout); children.push(spawned.mock.calls.at(-1).this);
+    started?.(children.at(-1));
+    return answer;
+  };
+  try { return { children, limits, media: await validateRecorderMedia(recorder, context, result, signal, run) }; }
+  catch (error) { return { children, limits, code: error.code }; }
+  finally { spawned.mock.restore(); }
+}
+/** Blocks this whole process, as a slow disk does, for `milliseconds` and until `tool` has finished. When the process runs
+ * again, Node runs the overdue timers before it reads what the tool wrote. It asks without a pause whether the tool still
+ * runs, so that the test goes on while Windows is still closing it: a limit that ends it in that moment loses its answer. */
+function holdUp(milliseconds, tool) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+  while (tool) try { process.kill(tool.pid, 0); } catch { return; }
+}
+
+const healthy = [probed, decoded, decoded, decoded];
+// The tool has finished, and its limit is over, before Revu runs again.
+const heldUp = { limit: 100, started: tool => holdUp(150, tool) };
+
+test('Revu being held up while the answer of a check tool is on its way does not fail a healthy recording', async t => {
+  const { media, code, limits } = await checkWith(t, healthy.map(answer => ({ ...answer, ...heldUp })));
+  assert.equal(code, undefined); assert.equal(media.durationSeconds, 5); assert.equal(media.container, 'progressive');
+  assert.deepEqual(limits, [10_000, 10_000, 10_000, 10_000], 'the check still gives each tool 10 s');
+});
+
+test('the answer of a check tool that has finished counts even when Revu reads it after the last step of the limit', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const started = tool => { holdUp(0, tool); t.mock.timers.tick(10_000); };
+  const { media, code } = await checkWith(t, healthy.map(answer => ({ ...answer, started })));
+  assert.equal(code, undefined); assert.equal(media.durationSeconds, 5);
+});
+
+test('a check tool that never answers is ended when its 10 s are over, and fails the check', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let early;
+  const started = tool => { t.mock.timers.tick(9_999); early = tool.killed; t.mock.timers.tick(1); };
+  const { children: [tool], code } = await checkWith(t, [{ silent: true, started }]);
+  assert.equal(code, 'recording-media-invalid'); assert.equal(tool.signalCode, 'SIGTERM', 'Revu ended the tool');
+  assert.equal(early, false, 'not before its time was over');
+});
+
+test('Revu being held up does not cut the time of a check tool short', async t => {
+  let ranAgain;
+  const started = () => { holdUp(450); ranAgain = performance.now(); };
+  const { children: [tool], code } = await checkWith(t, [{ silent: true, limit: 300, started }]);
+  const lived = performance.now() - ranAgain;
+  assert.equal(code, 'recording-media-invalid'); assert.equal(tool.signalCode, 'SIGTERM', 'Revu ended the tool');
+  assert.ok(lived > 150, `the tool was ended ${lived} ms after Revu ran again`);
+});
+
+test('a broken video fails the check, also after a hold-up', async t => {
+  // One tool finds the fault and the others are content, so the check fails only if that tool's answer counts.
+  const broken = {
+    'ffprobe reports an error': [0, { ...probed, code: 1 }],
+    'ffmpeg meets an error after the first frames': [1, { ...decoded, code: 1 }],
+    'the audio ends before the video': [3, { stderr: videoFrame }],
+  };
+  for (const [name, [at, answer]] of Object.entries(broken)) for (const held of [{}, heldUp]) {
+    const { children, code } = await checkWith(t, healthy.with(at, { ...answer, ...held }));
+    assert.equal(code, 'recording-media-invalid', name); assert.equal(children.length, at + 1, name);
+    assert.equal(children[at].exitCode, answer.code ?? 0, `${name}: the tool gave its own answer`);
+  }
+});
+
+test('a caller that aborts ends the running check tool at once', async t => {
+  const abort = new AbortController(), started = () => setImmediate(() => abort.abort());
+  // The tool would end by itself long before this limit, so only the abort can have ended it.
+  const { children: [tool], code } = await checkWith(t, [{ silent: true, limit: 60_000, started }], abort.signal);
+  if (tool.exitCode === null && tool.signalCode === null) await once(tool, 'exit');
+  assert.equal(code, 'recording-aborted'); assert.equal(tool.signalCode, 'SIGTERM', 'Revu ended the tool');
 });
 
 const ffmpegPath = process.env.REVU_FIXTURE_FFMPEG;
