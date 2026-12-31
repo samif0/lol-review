@@ -37,8 +37,9 @@ body:
     attributes:
       label: Crash log (if applicable)
       description: |
-        If the app crashed, paste the contents of `%LOCALAPPDATA%\LoLReview\crash.log`.
-        If you can also share `velopack.log` from the same folder, even better.
+        If the app crashed, paste the last lines of `host.log` and `sidecar.log` from `%LOCALAPPDATA%\Revu\logs\` (Settings → Advanced → "Open log folder").
+        If you can also share `%LOCALAPPDATA%\LoLReview\velopack.log`, even better.
+        Logs can include your in-game name, the names of your objectives and rules, and file paths. Remove anything you don't want in a public issue.
       render: shell
   - type: textarea
     id: anything-else
