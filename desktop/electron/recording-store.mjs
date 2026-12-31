@@ -19,11 +19,17 @@ export async function atomicJson(file, value) {
     await rename(temporary, file);
   } catch (error) { await unlink(temporary).catch(() => {}); throw error; }
 }
+/** Waits for an answer, but no longer than `milliseconds`. After Revu itself was held up, for example by a slow disk,
+ * Node runs overdue timers before it reads the answers that came meanwhile, and a healthy disk or recorder must not be
+ * blamed for that. So the limit runs in steps of at most half a second, of which a hold-up of any length uses up one,
+ * and after the last step the event loop takes one more turn, which reads an answer that already waits. */
 export async function bounded(operation, milliseconds, code = 'recording-timeout') {
-  let timer;
+  let timer, steps = Math.ceil(milliseconds / 500);
   try { return await Promise.race([operation, new Promise((_, reject) => {
-    timer = setTimeout(() => reject(Object.assign(new Error(code), { code })), milliseconds);
-  })]); } finally { clearTimeout(timer); }
+    timer = setInterval(() => {
+      if (--steps <= 0) setImmediate(() => reject(Object.assign(new Error(code), { code })));
+    }, milliseconds / steps);
+  })]); } finally { clearInterval(timer); }
 }
 
 /** Why the host turned recording off after a native fault. It lives beside the

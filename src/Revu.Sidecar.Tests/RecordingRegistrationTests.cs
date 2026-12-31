@@ -118,6 +118,42 @@ public sealed class RecordingRegistrationTests
     }
 
     [Fact]
+    public async Task ARecordingWithAnUnconfirmedEnd_IsNotCalledPartialOnceTheMatchLengthShowsItIsWhole()
+    {
+        using var fixture = await Fixture.CreateAsync();
+        // As the host sends it: the end is not confirmed, and the match row is saved seconds later.
+        var request = fixture.CreateRecording(2002) with { Complete = false, DurationSeconds = 1831.9 };
+        Assert.Equal("pending-match", (await fixture.Service.RegisterAsync(request)).Status);
+        await fixture.Database.SeedGameAsync(2002, durationSeconds: 1800);
+        await fixture.NewService().ReconcileAsync(2002);
+        var timing = File.ReadAllText(request.FilePath + RecordingTimeline.Suffix);
+
+        var snapshot = await SnapshotAsync(fixture.Database, 2002);
+        Assert.True(snapshot.HasVod);
+        Assert.False(snapshot.IsPartial);
+        Assert.Equal(-30.25, snapshot.GameTimeAtVideoStart);
+        // Only the answer changes, so recordings of earlier versions lose the wrong label too.
+        Assert.Equal(timing, File.ReadAllText(request.FilePath + RecordingTimeline.Suffix));
+        Assert.True(RecordingTimeline.ReadTiming(request.FilePath, 2002)!.IsPartial);
+        Assert.Equal("linked-partial", (await fixture.Service.GetAsync(request.SessionId))!.Status);
+    }
+
+    [Theory]
+    [InlineData(120, 1690, 1800)]      // began late
+    [InlineData(-30.25, 1200, 1800)]   // stopped long before the end
+    [InlineData(-30.25, 1831.9, 0)]    // the length of the match is unknown, so the stored answer stands
+    public async Task ARecordingNotShownToBeWhole_StaysPartial(double start, double seconds, int matchSeconds)
+    {
+        using var fixture = await Fixture.CreateAsync();
+        await fixture.Database.SeedGameAsync(1001, durationSeconds: matchSeconds);
+        var request = fixture.CreateRecording(1001) with { Complete = false, GameTimeAtVideoStart = start, DurationSeconds = seconds };
+        Assert.Equal("linked-partial", (await fixture.Service.RegisterAsync(request)).Status);
+        var snapshot = await SnapshotAsync(fixture.Database, 1001);
+        Assert.True(snapshot.HasVod);
+        Assert.True(snapshot.IsPartial);
+    }
+
+    [Fact]
     public async Task AnchoredPartialPendingReceiptReconcilesExactMatchAfterRestart()
     {
         using var fixture = await Fixture.CreateAsync();
@@ -404,6 +440,10 @@ public sealed class RecordingRegistrationTests
     [InlineData("GET", "/api/recording/session/01234567-89ab-cdef-0123-456789abcdef")]
     public void IsolatedHostDoesNotAcceptRecordingRegistrationOrInspectProductionReceipts(string method, string route) =>
         Assert.False(IsolatedHostPolicy.Allows(method, route));
+
+    private static Task<VodDto> SnapshotAsync(SidecarWriteScope db, long gameId) =>
+        new VodSnapshotBuilder(db.Games, db.Vod, new GameEventsRepository(db.ConnectionFactory),
+            db.Evidence, db.Objectives, db.Config, NullLogger<VodSnapshotBuilder>.Instance).BuildAsync(gameId);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -54,7 +54,9 @@ async function deadline(operation, milliseconds, code, signal) {
   let timer, abort;
   try {
     return await Promise.race([operation, new Promise((_, reject) => {
-      timer = setTimeout(() => reject(recorderError(code)), milliseconds);
+      // After Revu's own process was held up, overdue timers run before Node reads what waits in the
+      // helper's pipe. One more turn of the event loop reads it, so an answer that is already there counts.
+      timer = setTimeout(() => setImmediate(() => reject(recorderError(code))), milliseconds);
       abort = () => reject(recorderError('recording-aborted'));
       signal?.addEventListener('abort', abort, { once: true });
     })]);
@@ -75,7 +77,9 @@ export function createLibobsRecorder({ helperPath, ffmpegPath, ffprobePath,
     throw recorderError('recording-tools-unavailable');
   // The helper drains for at most 6 s after a stop request; `stop` bounds the wait
   // for its final result with margin. After a result, process exit is teardown only.
-  const limits = { probe: 25_000, query: 10_000, start: 30_000, stop: 8000, teardown: 3000, heartbeat: 7000, ...deadlines };
+  // A heartbeat check or stop wait that runs more than `heldUp` late means that Revu itself was held up,
+  // for example by a slow disk. The helper may have been too, so it gets one more period.
+  const limits = { probe: 25_000, query: 10_000, start: 30_000, stop: 8000, teardown: 3000, heartbeat: 7000, heldUp: 3000, ...deadlines };
   if (!finite(pollMs) || pollMs < 1 || Object.values(limits).some(value => !finite(value) || value < 1 || value > 120_000))
     throw recorderError('recorder-options-invalid');
   const cwd = path.dirname(helperPath);
@@ -158,9 +162,14 @@ export function createLibobsRecorder({ helperPath, ffmpegPath, ffprobePath,
     owned.stopOperation = (async () => {
       if (!owned.completed && owned.child.stdin?.writable)
         owned.child.stdin.write(`${JSON.stringify({ command: 'stop' })}\n`);
+      // The final stopped/error line confirms the stop; process exit is not required for it.
+      const confirmed = () => deadline(owned.stopped.promise, limits.stop, 'recorder-stop-failed');
+      const due = performance.now() + limits.stop;
       try {
-        // The final stopped/error line confirms the stop; process exit is not required for it.
-        await deadline(owned.stopped.promise, limits.stop, 'recorder-stop-failed');
+        await confirmed().catch(error => {
+          if (performance.now() - due > limits.heldUp) return confirmed();
+          throw error;
+        });
       } catch (error) { terminate(owned); notify(onUnavailable, 'recorder-stop-failed'); throw error; }
       try { await deadline(owned.closed.promise, limits.teardown, 'recorder-teardown-slow'); }
       catch {
@@ -272,11 +281,18 @@ export function createLibobsRecorder({ helperPath, ffmpegPath, ffprobePath,
             owned.startedReceived = true; owned.lastHeartbeat = performance.now(); captureMisses = 0; owned.started.resolve(value);
             // Heartbeat means the helper event loop is alive, not that a
             // minimized window must keep yielding fresh captured frames.
+            const every = Math.min(1000, limits.heartbeat);
+            const silent = () => !owned.completed && performance.now() - owned.lastHeartbeat > limits.heartbeat;
+            let checked = performance.now();
             owned.watchdog = setInterval(() => {
-              if (!owned.completed && performance.now() - owned.lastHeartbeat > limits.heartbeat) {
-                terminate(owned); notify(onUnavailable, 'recorder-heartbeat-lost');
-              }
-            }, Math.min(1000, limits.heartbeat)); owned.watchdog.unref();
+              const now = performance.now(), late = now - checked - every;
+              checked = now;
+              if (late > limits.heldUp) owned.lastHeartbeat = now;
+              // As in `deadline`: what already waits in the pipe is read before the helper is judged.
+              else if (silent()) setImmediate(() => {
+                if (silent()) { terminate(owned); notify(onUnavailable, 'recorder-heartbeat-lost'); }
+              });
+            }, every); owned.watchdog.unref();
           } else if (value?.type === 'stopped') finish(owned, value);
           else if (value?.type === 'error') {
             owned.errorCode = value.code;

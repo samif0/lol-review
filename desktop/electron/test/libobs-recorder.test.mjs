@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { EventEmitter, once } from 'node:events';
+import { closeSync, openSync, writeSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { PassThrough } from 'node:stream';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -18,7 +21,7 @@ function childProcess() {
 }
 async function fixture(t, options = {}) {
   const { capabilities = { type: 'capabilities', protocol: 1, available: true,
-    encoders: ['obs_nvenc_h264_tex'], selectedEncoder: 'obs_nvenc_h264_tex' }, ...driverOptions } = options;
+    encoders: ['obs_nvenc_h264_tex'], selectedEncoder: 'obs_nvenc_h264_tex' }, makeChild = childProcess, ...driverOptions } = options;
   const temporary = path.resolve('../artifacts/libobs-tests');
   await mkdir(temporary, { recursive: true });
   const directory = await mkdtemp(path.join(temporary, 'revu-libobs-'));
@@ -30,20 +33,22 @@ async function fixture(t, options = {}) {
     queryHelper: async (_file, args) => { calls.push(args); return { stdout: JSON.stringify(args[0] === '--probe'
       ? capabilities
       : { type: 'games', games: [{ pid: 123, width: 1920, height: 1080 }] }) }; },
-    spawnHelper: (_file, args, settings) => { calls.push({ args, settings }); child = childProcess(); return child; },
+    spawnHelper: (_file, args, settings) => { calls.push({ args, settings }); child = makeChild(); return child; },
     pollMs: 10, deadlines: { start: 200, stop: 100, heartbeat: 100 }, ...driverOptions });
   await driver.initialize();
   t.after(async () => { await driver.dispose().catch(() => {}); await rm(directory, { recursive: true, force: true }); });
-  const start = async (encoder = 'obs_nvenc_h264_tex', reported = {}) => {
+  const started = (encoder = 'obs_nvenc_h264_tex', reported = {}) => ({ type: 'started', encoder, width: 1280, height: 720, fps: 30,
+    bitrate: 5000, sourceWidth: 1920, sourceHeight: 1080, priority: 'below-normal', gpuPriority: 'below-normal',
+    startedAtVerified: true, startedAt: new Date().toISOString(), ...reported });
+  const start = async (encoder, reported) => {
     const previous = child;
     const pending = driver.start({ pid: 123, preset: '720p30', outputDirectory: directory,
       onStopped: result => stopped.push(result) });
     while (!child || child === previous) await wait(1);
-    child.send({ type: 'started', encoder, width: 1280, height: 720, fps: 30, bitrate: 5000, sourceWidth: 1920, sourceHeight: 1080,
-      priority: 'below-normal', gpuPriority: 'below-normal', startedAtVerified: true, startedAt: new Date().toISOString(), ...reported });
+    child.send(started(encoder, reported));
     return pending;
   };
-  return { driver, directory, calls, games, failures, stopped, start, child: () => child };
+  return { driver, directory, calls, games, failures, stopped, started, start, child: () => child };
 }
 
 test('automatic libobs discovery requires an observed ranked game phase', async t => {
@@ -267,7 +272,8 @@ test('heartbeats keep an occluded capture alive even when frame counts do not ad
   const f = await fixture(t, { deadlines: { heartbeat: 25 } }); await f.start();
   for (let count = 0; count < 5; count++) { f.child().send({ type: 'heartbeat', frames: 3 }); await wait(10); }
   assert.equal(f.child().killed, false);
-  await wait(45);
+  const giveUp = Date.now() + 5000;
+  while (!f.child().killed && Date.now() < giveUp) await wait(5);
   assert.equal(f.child().killed, true); assert.ok(f.failures.includes('recorder-heartbeat-lost'));
 });
 
@@ -392,6 +398,104 @@ test('a stop the helper never confirms is still a fault', async t => {
   assert.equal(f.child().killed, true);
   assert.equal(f.stopped[0].hasError, true);
   assert.ok(f.failures.includes('recorder-stop-failed'));
+});
+
+// A real pipe, because what a helper writes waits in it until the event loop reads it; a PassThrough hands
+// it over at once. The helper's end is a plain handle, so writing needs no event loop, as in another process.
+async function pipe(t) {
+  const name = `\\\\.\\pipe\\revu-recorder-test-${randomUUID()}`, server = createServer().listen(name);
+  await once(server, 'listening');
+  const helper = openSync(name, 'r+'), [host] = await once(server, 'connection');
+  server.close();
+  t.after(() => { host.destroy(); closeSync(helper); });
+  return { host, write: text => writeSync(helper, text) };
+}
+/** `holdUp` blocks this whole process right after the driver read the helper's next line, inside the host's
+ * log call for a line on stderr, as a slow disk does. `meanwhile` runs at its start, so what it sends waits
+ * in the pipe. When the process runs again, Node runs the overdue timers before it reads that pipe. */
+async function heldUpFixture(t, deadlines) {
+  const stdout = await pipe(t), stderr = await pipe(t), helper = childProcess();
+  let block;
+  Object.assign(helper, { stdout: stdout.host, stderr: stderr.host, send: value => {
+    stdout.write(`${JSON.stringify(value)}\n`);
+    if (block) stderr.write('a line for the host log\n');
+  } });
+  const f = await fixture(t, { makeChild: () => helper, log: () => block?.(),
+    deadlines: { start: 5000, stop: 100, heartbeat: 100, ...deadlines } });
+  const holdUp = (milliseconds, meanwhile = () => {}) => new Promise(resolve => {
+    block = () => {
+      block = undefined; meanwhile();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+      resolve(performance.now());
+    };
+  });
+  return { ...f, helper, holdUp };
+}
+// The first value makes the 250 ms below count as a hold-up of Revu, the second as an ordinary delay.
+// What already waits in the pipe has to count either way.
+const heldUpLimits = [50, 5000];
+
+test('a helper that kept sending while Revu was held up is not ended and its recording goes on', async t => {
+  for (const heldUp of heldUpLimits) {
+    const f = await heldUpFixture(t, { heldUp });
+    const held = f.holdUp(250, () => f.helper.send({ type: 'heartbeat', frames: 1 }));
+    await f.start(); await held; await wait(20);
+    assert.deepEqual(f.failures, []); assert.equal(f.helper.killed, false);
+    const stopping = f.driver.stop(); f.helper.send(cleanStop(f));
+    while (!f.stopped.length) await wait(1);
+    f.helper.close(); await stopping;
+    assert.equal(f.stopped[0].hasError, false); assert.deepEqual(f.failures, []);
+  }
+});
+
+test('a helper that stays silent after Revu was held up is still ended, a full heartbeat limit later', async t => {
+  const f = await heldUpFixture(t, { heldUp: 50 }), { kill } = f.helper;
+  let endedAt; f.helper.kill = () => { endedAt ??= performance.now(); kill(); };
+  const held = f.holdUp(250);
+  await f.start();
+  const ranAgain = await held, giveUp = Date.now() + 5000;
+  while (!f.helper.killed && Date.now() < giveUp) await wait(5);
+  assert.equal(f.helper.killed, true); assert.ok(f.failures.includes('recorder-heartbeat-lost'));
+  assert.ok(endedAt - ranAgain > 100, 'the moment Revu runs again is too early to judge the helper');
+});
+
+test('a stop answer that already waits when Revu runs again is a clean stop', async t => {
+  for (const heldUp of heldUpLimits) {
+    const f = await heldUpFixture(t, { heldUp });
+    let stopping;
+    // The helper sends no heartbeats while it finishes the file, so both limits have run out here.
+    const held = f.holdUp(250, () => { stopping = f.driver.stop(); f.helper.send(cleanStop(f)); });
+    await f.start(); await held;
+    while (!f.stopped.length) await wait(1);
+    f.helper.close(); await stopping;
+    assert.equal(f.stopped[0].hasError, false); assert.deepEqual(f.failures, []);
+  }
+});
+
+test('a stop wait that ran out while Revu was held up gets one more period, and only one', async t => {
+  const deadlines = { heartbeat: 5000, heldUp: 50 }; // Only the stop limit can end the helper here.
+  let stopping;
+  const slow = await heldUpFixture(t, deadlines);
+  const slowHeld = slow.holdUp(250, () => { stopping = slow.driver.stop(); });
+  await slow.start(); await slowHeld; await wait(20);
+  slow.helper.send(cleanStop(slow));
+  while (!slow.stopped.length) await wait(1);
+  slow.helper.close(); await stopping;
+  assert.equal(slow.stopped[0].hasError, false); assert.deepEqual(slow.failures, []);
+
+  const silent = await heldUpFixture(t, deadlines);
+  const silentHeld = silent.holdUp(250, () => { stopping = assert.rejects(silent.driver.stop(), { code: 'recorder-stop-failed' }); });
+  await silent.start(); await silentHeld; await stopping;
+  assert.equal(silent.helper.killed, true); assert.ok(silent.failures.includes('recorder-stop-failed'));
+});
+
+test('a started answer that already waits when Revu runs again starts the recording', async t => {
+  const f = await heldUpFixture(t, { start: 100 });
+  const held = f.holdUp(250, () => f.helper.send(f.started()));
+  f.helper.send({ type: 'heartbeat', frames: 0 }); // Read as soon as the driver listens to its new helper.
+  assert.equal((await f.driver.start({ pid: 123, outputDirectory: f.directory })).encoder, 'obs_nvenc_h264_tex');
+  await held; assert.deepEqual(f.failures, []);
+  f.helper.close();
 });
 
 test('a probe that timed out or could not launch is retried; hardware and protocol answers are final', () => {

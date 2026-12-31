@@ -12,6 +12,17 @@ public static class RecordingTimeline
     public const string Suffix = ".revu-timing.json";
     public static bool IsValidOffset(double value) => double.IsFinite(value) && value is >= -600 and <= 7200;
 
+    /// <summary>How long before the end of its match a video may stop and still count as whole: the length League
+    /// gives for a match and the live game clock that places the video on it differ by a few seconds.</summary>
+    public const double MatchEndToleranceSeconds = 10;
+
+    /// <summary>Whether a video shows its match from the first seconds to the end, judged by the match's own length.
+    /// False when that length is unknown. The host applies the same limits when it registers a recording
+    /// (desktop/electron/recording-registration.mjs).</summary>
+    public static bool CoversMatch(double gameTimeAtVideoStart, double videoSeconds, double matchSeconds) =>
+        matchSeconds > 0 && gameTimeAtVideoStart <= 2
+        && gameTimeAtVideoStart + videoSeconds >= matchSeconds - MatchEndToleranceSeconds;
+
     public static double ReadGameTimeAtVideoStart(string videoPath, long? expectedGameId = null)
         => ReadTiming(videoPath, expectedGameId)?.GameTimeAtVideoStart ?? 0;
 
