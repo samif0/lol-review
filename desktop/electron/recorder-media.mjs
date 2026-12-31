@@ -4,7 +4,18 @@ import { open, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { checkRecordingAbort, recorderError, RecorderAdapterError } from './recorder-policy.mjs';
 
-export const runRecorderTool = promisify(execFile);
+const execute = promisify(execFile);
+/** Runs one check tool and ends it when `timeout` ms are over. execFile's own timeout can lose a finished answer: after
+ * Revu itself was held up, for example by a slow disk, Node runs overdue timers before it reads what the tool wrote
+ * meanwhile. So the limit runs in 20 steps, of which a hold-up of any length uses up at most one, and a tool that was
+ * held up too keeps the rest of its time. kill(0) only asks whether the tool still runs: the answer of one that has
+ * finished counts, and ending it while Windows is still closing it would lose that answer. */
+export async function runRecorderTool(tool, args, { timeout, ...options }) {
+  const running = execute(tool, args, options);
+  let steps = 20;
+  const timer = setInterval(() => { if (--steps === 0 && running.child.kill(0)) running.child.kill(); }, timeout / steps);
+  try { return await running; } finally { clearInterval(timer); }
+}
 export function insideRecordingDirectory(root, candidate) {
   const relative = path.relative(root, candidate);
   return relative !== '' && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
