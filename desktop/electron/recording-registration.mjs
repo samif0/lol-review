@@ -29,8 +29,31 @@ export function gameClockIsRunning(earlier, later) {
   return Number.isFinite(wall) && Number.isFinite(game) && wall >= 1 && wall <= 30 && Math.abs(game - wall) <= 1;
 }
 
+// The length League gives for a match and the live clock that places the video on it differ by a few
+// seconds, so a whole video may stop this long before that length (RecordingTimeline.CoversMatch in the core).
+const END_TOLERANCE_SECONDS = 10;
+const UNCONFIRMED_END = new Set(['match-end-unverified', 'match-end-coverage-unverified']);
+
+/** True while the only thing missing is proof that the video reaches the end of its match.
+ * That is not a recording known to miss part of it.
+ */
+export const endUnconfirmed = decision => !decision.complete && UNCONFIRMED_END.has(decision.reason);
+
+/** Proof that the match went on after the video ended. At an ordinary end the client can still call the
+ * match in progress up to 24 s after League closed, so only an answer given later than that counts.
+ */
+function matchWentOn(session, context, ended, videoEnd) {
+  if (ended) {
+    const end = context.lastEndedGameLengthSeconds > 0 ? context.lastEndedGameLengthSeconds : context.lastEndedGameTimeSeconds;
+    return end > 0 && videoEnd < end - END_TOLERANCE_SECONDS;
+  }
+  return context?.isGameInProgress === true && context.gameId === session.gameId
+    && Date.parse(context.observedAt) - Date.parse(session.stoppedAt) >= 30_000;
+}
+
 /** Freeze one registration body from durable session facts and the latest match context.
- * Completion requires verified start timing plus fresh exact-match end-clock coverage.
+ * Completion requires a verified start plus proof of the exact match's end: a fresh reading of
+ * its clock, or the length League gives for it.
  */
 export function registrationFor(session, context) {
   const ended = validId(session.gameId) && context?.lastEndedGameId === session.gameId;
@@ -38,21 +61,24 @@ export function registrationFor(session, context) {
   const offset = anchor && session.startedAtVerified === true
     ? anchor.gameTimeSeconds + (Date.parse(session.startedAt) - Date.parse(anchor.observedAt)) / 1000 : null;
   const gameTimeAtVideoStart = Number.isFinite(offset) && offset >= -600 && offset <= 7200 ? offset : null;
+  const startsInTime = gameTimeAtVideoStart !== null && gameTimeAtVideoStart <= 2;
+  const videoEnd = gameTimeAtVideoStart === null ? NaN : gameTimeAtVideoStart + session.durationSeconds;
   const endClock = context?.lastEndedGameTimeSeconds;
   const endObserved = Date.parse(context?.lastEndedObservedAt);
   const endConfirmed = Date.parse(context?.lastEndedConfirmedAt);
   const freshEndClock = Number.isFinite(endClock) && endClock > 0
     && Number.isFinite(endObserved) && Number.isFinite(endConfirmed)
     && endConfirmed >= endObserved && endConfirmed - endObserved <= 10_000;
-  const coversEnd = ended && freshEndClock && gameTimeAtVideoStart !== null
-    && Number.isFinite(session.durationSeconds)
-    && gameTimeAtVideoStart + session.durationSeconds >= endClock - 2;
+  const matchLength = context?.lastEndedGameLengthSeconds;
+  const coversEnd = ended && ((freshEndClock && videoEnd >= endClock - 2)
+    || (matchLength > 0 && videoEnd >= matchLength - END_TOLERANCE_SECONDS));
   const matchEndEvidence = ended ? { gameTimeSeconds: endClock ?? null,
     observedAt: context.lastEndedObservedAt ?? null,
-    confirmedAt: context.lastEndedConfirmedAt ?? null, coversEnd: !!coversEnd } : null;
-  const complete = !!coversEnd && !session.reason && gameTimeAtVideoStart <= 2;
-  const reason = complete ? session.reason : session.reason || (!ended ? 'match-end-unverified'
-    : !coversEnd ? 'match-end-coverage-unverified' : 'late-or-unverified-start');
+    confirmedAt: context.lastEndedConfirmedAt ?? null, lengthSeconds: matchLength ?? null, coversEnd } : null;
+  const complete = coversEnd && !session.reason && startsInTime;
+  const reason = complete ? session.reason : session.reason || (!startsInTime ? 'late-or-unverified-start'
+    : matchWentOn(session, context, ended, videoEnd) ? 'ended-before-match'
+      : ended ? 'match-end-coverage-unverified' : 'match-end-unverified');
   return { gameTimeAtVideoStart, matchEndEvidence, complete, reason,
     registration: { sessionId: session.sessionId, gameId: session.gameId, filePath: session.filePath,
       fileSize: session.fileSize, durationSeconds: session.durationSeconds, startedAt: session.startedAt,

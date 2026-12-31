@@ -41,6 +41,16 @@ public sealed class RecordingTimelineTests : IDisposable
         Assert.Equal((600d, 615d), RecordingTimeline.ToMediaRange(Path.Combine(_root, "exported-clip.mp4"), 600, 615));
     }
 
+    [Theory]
+    [InlineData(-30.25, 1830.25, 1800, true)]  // from the loading screen to the end
+    [InlineData(-30.25, 1820.25, 1800, true)]  // League's length passes the video by a few seconds
+    [InlineData(-30.25, 1820, 1800, false)]    // cut off before the end
+    [InlineData(2, 1798, 1800, true)]
+    [InlineData(2.5, 1797.5, 1800, false)]     // began late
+    [InlineData(-30.25, 1830.25, 0, false)]    // the length of the match is unknown
+    public void AWholeVideoRunsFromTheFirstSecondsToTheEndOfItsMatch(double start, double video, double match, bool whole) =>
+        Assert.Equal(whole, RecordingTimeline.CoversMatch(start, video, match));
+
     [Fact]
     public void UncapturedPrefixIsClampedAndEntirelyUncapturedMomentIsRejected()
     {
