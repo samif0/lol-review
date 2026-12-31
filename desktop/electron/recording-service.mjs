@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, realpath, lstat, statfs } from 'node:fs/promises';
 import path from 'node:path';
-import { gameClockIsRunning, registrationFor, registrationRejected } from './recording-registration.mjs';
+import { endUnconfirmed, gameClockIsRunning, registrationFor, registrationRejected } from './recording-registration.mjs';
 import { RECORDING_DEFAULTS as defaults, atomicJson, bounded, readRecordingFault, recordingFault, recordingSettings,
   writeRecordingFault } from './recording-store.mjs';
 import { APP_NAME } from './brand.mjs';
@@ -446,14 +446,18 @@ export class RecordingService {
     if (session.testCapture === true) { await this.finishTestCapture(session); return; }
     if (!session.registration) {
       const ended = validId(session.gameId) && this.context?.lastEndedGameId === session.gameId;
-      if (!ended && !session.reason && !this.closing && this.now() - Date.parse(session.stoppedAt) < 180_000) return;
+      const canWait = !session.reason && !this.closing && this.now() - Date.parse(session.stoppedAt) < 180_000;
+      if (!ended && canWait) return;
       if (!validId(session.gameId)) {
         session.state = 'partial'; session.reason ||= 'match-identity-unavailable';
         await this.preserve(session); this.pending.delete(session.sessionId); this.markPruneDue();
         if (!this.current) this.publish('partial', 'Video saved, but its match could not be identified. The file is in your recordings folder.');
         return;
       }
-      Object.assign(session, registrationFor(session, this.context));
+      const decision = registrationFor(session, this.context);
+      // The last clock reading can be too old to prove the end. The match's own length follows with its stats.
+      if (canWait && endUnconfirmed(decision)) return;
+      Object.assign(session, decision);
     }
     // Once attempted, completion, timing and identity come only from the frozen
     // durable request, including after a lost response or a subsequent match.
@@ -467,10 +471,12 @@ export class RecordingService {
         timeoutMs: this.deadlines.registration }), this.deadlines.registration);
       if (!result?.ok) throw new Error('registration-failed');
       session.registrationStatus = result.status;
-      session.state = session.complete ? 'saved' : 'partial';
+      // An end that could not be confirmed is not a missing part, so it is never called partial.
+      session.state = session.complete || endUnconfirmed(session) ? 'saved' : 'partial';
       await this.persist(session); this.pending.delete(session.sessionId); this.markPruneDue();
-      if (!this.current) this.publish(session.state, session.complete
-        ? (result.status === 'retained-existing' ? 'Recording saved. The match keeps its existing video.' : 'Recording saved for this match.')
+      if (!this.current) this.publish(session.state, session.state === 'saved'
+        ? (result.status === 'retained-existing' ? 'Recording saved. The match keeps its existing video.'
+          : session.complete ? 'Recording saved for this match.' : `${APP_NAME} could not confirm that it runs to the end of the match.`)
         : result.status === 'linked-partial' ? 'A partial recording was attached to this match.'
           : 'An incomplete recording was kept in your recordings folder.');
     } catch (error) {

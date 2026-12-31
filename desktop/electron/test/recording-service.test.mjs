@@ -233,6 +233,8 @@ test('missing or stale final game clock cannot prove full-match coverage', async
     const f = await fixture(t); await start(f);
     f.context.lastEndedGameId = 501; f.context.lastEndedObservedAt = observedAt;
     await f.service.tick(); await settle(f.service);
+    assert.deepEqual(f.registrations, [], 'the length of the match can still arrive');
+    f.advance(181_000); await f.service.tick();
     assert.equal(f.registrations[0].complete, false);
   }
 });

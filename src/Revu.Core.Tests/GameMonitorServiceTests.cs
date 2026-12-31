@@ -770,6 +770,124 @@ public sealed partial class GameMonitorServiceTests
         Assert.Equal(1234, service.CurrentRecordingContext.GameId);
     }
 
+    [Fact]
+    public async Task AMatchLeftWithoutAPostGamePhase_ReportsItsEndAndLengthOnceMatchHistoryListsIt()
+    {
+        var messenger = new StrongReferenceMessenger();
+        var collector = new MonitorMessageCollector(messenger);
+        var lcu = new FakeLcuClient { IsConnected = true, QueueId = 420, CurrentGameId = 8900,
+            Phases = new([GamePhase.ChampSelect, GamePhase.InProgress]) };
+        var live = new FakeLiveEventApi { Available = true, GameSeconds = 1800 };
+        var history = new FakeMatchHistoryReconciliationService(); // does not list the match yet
+        using var service = CreateService(new(Credentials), lcu, messenger, new(), history, live);
+        var clock = DateTime.UtcNow;
+        service.UtcNow = () => clock;
+        await ObservedTickAsync(service);
+        await ObservedTickAsync(service);
+        var lastReading = service.CurrentRecordingContext.ObservedAt;
+
+        // League closes and the client goes straight to its home screen: no end phase, no capture.
+        live.Available = false;
+        live.ThrowGameStats = live.ThrowEvents = true;
+        lcu.CurrentGameId = 0;
+        lcu.Phases = new([GamePhase.None]);
+        await ObservedTickAsync(service);
+        Assert.Null(service.CurrentRecordingContext.LastEndedGameId);
+
+        history.Result = [new MissedGameCandidate(8900, 1_710_000_000, TestGameStatsFactory.Create(8900, durationSeconds: 1803))];
+        clock = clock.AddMinutes(1);
+        await ObservedTickAsync(service);
+        Assert.True(Assert.Single(collector.GameEnded).IsRecovered);
+        var context = service.CurrentRecordingContext;
+        Assert.False(context.IsGameInProgress);
+        Assert.Equal(8900, context.LastEndedGameId);
+        Assert.Equal(1803, context.LastEndedGameLengthSeconds);
+        // The last clock reading keeps its real age, so it is never taken for a fresh one.
+        Assert.Equal(1800, context.LastEndedGameTimeSeconds);
+        Assert.Equal(lastReading, context.LastEndedObservedAt);
+    }
+
+    [Fact]
+    public async Task EndOfGameStats_BringTheMatchLength_WithoutMakingTheLastClockLookFresh()
+    {
+        var lcu = new FakeLcuClient { IsConnected = true, QueueId = 420 };
+        var live = new FakeLiveEventApi { Available = true, GameSeconds = 1800 };
+        var capture = new FakeGameEndCaptureService();
+        using var service = CreateService(new(Credentials), lcu, new StrongReferenceMessenger(), capture, new(), live);
+        service.CaptureInlineWait = TimeSpan.FromMilliseconds(50);
+        // Two matches in a row: the second never starts out with the length of the first.
+        foreach (var (gameId, length) in new[] { (8910L, 1803), (8911L, 1795) })
+        {
+            var stats = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            capture.Gate = stats.Task;
+            capture.Result = TestGameStatsFactory.Create(gameId, durationSeconds: length);
+            lcu.CurrentGameId = gameId;
+            lcu.Phases = new([GamePhase.ChampSelect, GamePhase.InProgress, GamePhase.WaitingForStats, GamePhase.EndOfGame]);
+            await ObservedTickAsync(service);
+            await ObservedTickAsync(service);
+            await ObservedTickAsync(service); // the end phase names the match before its stats are there
+            var ended = service.CurrentRecordingContext;
+            Assert.Equal(gameId, ended.LastEndedGameId);
+            Assert.Equal(1800, ended.LastEndedGameTimeSeconds);
+            Assert.Null(ended.LastEndedGameLengthSeconds);
+
+            stats.SetResult();
+            await service.PendingCapture!;
+            await ObservedTickAsync(service);
+            var context = service.CurrentRecordingContext;
+            Assert.Equal(gameId, context.LastEndedGameId);
+            Assert.Equal(length, context.LastEndedGameLengthSeconds);
+            Assert.Equal(ended.LastEndedObservedAt, context.LastEndedObservedAt);
+            Assert.Equal(ended.LastEndedConfirmedAt, context.LastEndedConfirmedAt);
+        }
+    }
+
+    [Fact]
+    public async Task AnOlderMatchRecoveredLate_NeverReplacesTheEndOfANewerOne()
+    {
+        var messenger = new StrongReferenceMessenger();
+        var collector = new MonitorMessageCollector(messenger);
+        var lcu = new FakeLcuClient { IsConnected = true, QueueId = 420, CurrentGameId = 8920,
+            Phases = new([GamePhase.ChampSelect, GamePhase.InProgress]) };
+        var live = new FakeLiveEventApi { Available = true, GameSeconds = 1900 };
+        var capture = new FakeGameEndCaptureService(); // the first match's stats never arrive...
+        var history = new FakeMatchHistoryReconciliationService(); // ...and match history lags
+        using var service = CreateService(new(Credentials), lcu, messenger, capture, history, live);
+        var clock = DateTime.UtcNow;
+        service.UtcNow = () => clock;
+        async Task PlayToTheLobbyAsync()
+        {
+            foreach (var phases in new GamePhase[][] { [GamePhase.ChampSelect, GamePhase.InProgress], [GamePhase.EndOfGame, GamePhase.Lobby] })
+            {
+                lcu.Phases = new(phases);
+                foreach (var _ in phases) await ObservedTickAsync(service);
+            }
+        }
+        await PlayToTheLobbyAsync();
+        Assert.Equal(8920, Assert.Single(collector.CaptureDeferred).GameId);
+
+        lcu.CurrentGameId = 8930;
+        live.GameSeconds = 1500;
+        capture.Result = TestGameStatsFactory.Create(8930, durationSeconds: 1502);
+        await PlayToTheLobbyAsync();
+        Assert.Equal(1502, service.CurrentRecordingContext.LastEndedGameLengthSeconds);
+
+        history.Result = [new MissedGameCandidate(8920, 1_710_000_000, TestGameStatsFactory.Create(8920, durationSeconds: 1902))];
+        clock = clock.AddMinutes(10);
+        await ObservedTickAsync(service);
+        Assert.Equal([8930L, 8920L], collector.GameEnded.Select(m => m.Stats.GameId));
+        Assert.Equal(8930, service.CurrentRecordingContext.LastEndedGameId);
+        Assert.Equal(1502, service.CurrentRecordingContext.LastEndedGameLengthSeconds);
+        Assert.Equal(1500, service.CurrentRecordingContext.LastEndedGameTimeSeconds);
+    }
+
+    /// <summary>One tick while a recorder asks for the match clock, as its host does all the time.</summary>
+    private static Task ObservedTickAsync(GameMonitorService service)
+    {
+        service.ObserveRecordingContext();
+        return service.TickOnceAsync();
+    }
+
     private static GameMonitorService CreateService(
         FakeCredentialDiscovery credentialDiscovery,
         FakeLcuClient lcuClient,

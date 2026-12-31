@@ -268,9 +268,11 @@ public sealed partial class GameMonitorService
             _state.PostGameReconcileRetriesRemaining = 0;
             _state.PostGameReconcileNextAttemptUtc = DateTime.MinValue;
         }
-        if (!isRecovered && stats.GameId > 0)
+        // The client can leave a match without any post-game phase; finding it in match history then
+        // confirms its end. Only for the match read last: one recovered later never hides a newer end.
+        if (stats.GameId > 0 && (!isRecovered || _lastRecordingClock?.GameId == stats.GameId))
         {
-            SetRecordingGameEnded(stats.GameId);
+            SetRecordingGameEnded(stats.GameId, stats.GameDuration);
             ClearRecordingContext();
         }
         _messenger.Send(new GameEndedMessage(stats, isRecovered));
