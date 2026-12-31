@@ -27,7 +27,7 @@ export class RecordingService {
     deadlines = {} }) {
     Object.assign(this, { root, profile, backend, onChange, isolated, now, space, recordingTest: recordingTest === true });
     // stop exceeds the libobs budget: final result (8 s) plus teardown and a bounded kill (2 x 3 s).
-    this.deadlines = { start: 35_000, stop: 16_000, callback: 8_000, validate: 45_000, registration: 5000, prune: 60_000, ...deadlines };
+    this.deadlines = { start: 35_000, stop: 16_000, callback: 8_000, validate: 45_000, registration: 5000, prune: 60_000, space: 3000, ...deadlines };
     this.settings = { ...defaults }; this.state = 'disabled'; this.message = 'Automatic recording is off.';
     this.driver = null; this.available = false; this.current = null; this.pending = new Map();
     this.game = null; this.context = null; this.serial = Promise.resolve(); this.closing = false;
@@ -218,7 +218,7 @@ export class RecordingService {
         else if (this.context?.lastEndedGameId === current.gameId && current.gameId) await this.stopCurrent('match-ended');
         else {
           try {
-            if (await bounded(this.space(this.root), 3000) < 2 * 1024 ** 3) await this.stopCurrent('low-disk');
+            if (await bounded(this.space(this.root), this.deadlines.space) < 2 * 1024 ** 3) await this.stopCurrent('low-disk');
           } catch { await this.stopCurrent('storage-unavailable'); }
         }
       }
@@ -316,7 +316,7 @@ export class RecordingService {
       this.inspectionRetry = null;
       if (!canStart()) return;
     }
-    try { if (await bounded(this.space(this.root), 3000) < 2 * 1024 ** 3) {
+    try { if (await bounded(this.space(this.root), this.deadlines.space) < 2 * 1024 ** 3) {
       this.suppressedPid = game.pid; this.publish('failed', 'Not enough disk space to start recording. Free space before the next match.'); return;
     } } catch { this.publish('failed', 'The recordings folder is unavailable.'); this.suppressedPid = game.pid; return; }
     if (!canStart()) return;
