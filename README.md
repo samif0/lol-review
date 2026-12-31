@@ -132,12 +132,24 @@ For reference, Revu keeps user data and logs under `%LOCALAPPDATA%`:
 
 - Database: `LoLReviewData\revu.db`
 - Config: `LoLReviewData\config.json`
+- Sign-in: `LoLReviewData\protected_secrets.bin`, encrypted for your Windows account
 - Backups: `LoLReviewData\backups\`
 - Clips: `LoLReviewData\clips\`
-- App logs: `Revu\logs\` (Settings → About → "Open log folder")
-- Electron profile: `Revu\ElectronProfile\`
+- Match recordings: `Revu\Recordings\`
+- Narration recordings: `Revu\Narration\`
+- AI clip suggestions: `Revu\ai-clips.json`
+- Sharing: `Revu\vod-shares.json`, `Revu\vod-share-memory.json`,
+  `Revu\remote-clip-cleanup.json` and, during an upload, `Revu\ShareTemp\`
+- Electron profile (app preferences, unsaved drafts): `Revu\ElectronProfile\`
+- Champion data cache: `Revu\champion_data\`
+- App logs: `Revu\logs\` (Settings → Advanced → "Open log folder")
 - Runtime logs: `Revu\logs\runtime\`
-- Updater log: `LoLReview\velopack.log` (Settings → About → "Diagnose update")
+- Updater log: `LoLReview\velopack.log`
+
+Clips and automatic backups go elsewhere if you choose your own folder in Settings, and
+"Export review data" saves to `Documents\Revu\`. Uninstalling Revu leaves your data in
+place. To delete it, also remove `%LOCALAPPDATA%\LoLReviewData\` and
+`%LOCALAPPDATA%\Revu\`, plus anything you saved in a folder of your own.
 
 ## License
 
