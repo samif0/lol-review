@@ -118,6 +118,7 @@ public sealed class VodSnapshotBuilder
             // Refuse misleading event seeking when a native recording's timing is corrupt.
             filePath = "";
         }
+        if (isPartial) isPartial = !await CoversMatchAsync(game, gameTimeAtVideoStart);
 
         // Bookmarks → timeline markers. Also build a bookmarkId → ShareUrl lookup so
         // the saved-clip evidence rows (whose SourceId IS the bookmark id) can carry
@@ -314,6 +315,27 @@ public sealed class VodSnapshotBuilder
             Corrections: ledger.Select(VodCorrectionMapper.Map).ToList(),
             GameTimeAtVideoStart: gameTimeAtVideoStart,
             IsPartial: isPartial);
+    }
+
+    /// <summary>
+    /// A timing file says partial whenever the host could not prove the whole match while it
+    /// registered the video, so also when it only missed the proof of the end. The match's
+    /// own length, known by now, settles it, for recordings of earlier versions too. Reading
+    /// it here changes nothing stored; without a length the stored answer stands.
+    /// </summary>
+    private async Task<bool> CoversMatchAsync(GameStats game, double gameTimeAtVideoStart)
+    {
+        try
+        {
+            var vod = await _vodRepo.GetVodAsync(game.GameId);
+            return vod is not null
+                && RecordingTimeline.CoversMatch(gameTimeAtVideoStart, vod.DurationSeconds, game.GameDuration);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "VOD: recording length lookup failed for {GameId}", game.GameId);
+            return false;
+        }
     }
 
     // ── v3.11 correction decoration ────────────────────────────────────────────
