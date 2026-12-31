@@ -74,6 +74,7 @@ public sealed partial class GameMonitorService : BackgroundService, IGameMonitor
     private double? _lastEndedRecordingGameTimeSeconds;
     private DateTimeOffset? _lastEndedRecordingObservedAt;
     private DateTimeOffset? _lastEndedRecordingConfirmedAt;
+    private int? _lastEndedRecordingGameLengthSeconds;
     private long _recordingObserverUntil;
     public RecordingGameContext CurrentRecordingContext => Volatile.Read(ref _recordingContext);
     public RecordingGameContext ObserveRecordingContext()
@@ -707,27 +708,32 @@ public sealed partial class GameMonitorService : BackgroundService, IGameMonitor
         Volatile.Write(ref _recordingContext, new(gameId, true, gameTime,
             _lastEndedRecordingGameId, clockObservedAt ?? DateTimeOffset.UtcNow,
             _lastEndedRecordingGameTimeSeconds, _lastEndedRecordingObservedAt, _lastEndedRecordingConfirmedAt,
-            queueId, phase.ToString()));
+            queueId, phase.ToString(), _lastEndedRecordingGameLengthSeconds));
     }
 
-    private void SetRecordingGameEnded(long gameId)
+    private void SetRecordingGameEnded(long gameId, int lengthSeconds = 0)
     {
         // The later stats-save event must not make an old clock look fresh again.
-        if (_lastEndedRecordingGameId == gameId) return;
-        _lastEndedRecordingGameId = gameId;
-        _lastEndedRecordingConfirmedAt = DateTimeOffset.UtcNow;
-        // A saved/end-phase identity proves which match ended, not when video stopped.
-        // Preserve the last real clock receipt so the host can reject short captures;
-        // never refresh its age on an idle tick or substitute another match's clock.
-        var clock = _lastRecordingClock;
-        _lastEndedRecordingGameTimeSeconds = clock?.GameId == gameId ? clock.Value.Seconds : null;
-        _lastEndedRecordingObservedAt = clock?.GameId == gameId ? clock.Value.ObservedAt : null;
+        if (_lastEndedRecordingGameId != gameId)
+        {
+            _lastEndedRecordingGameId = gameId;
+            _lastEndedRecordingConfirmedAt = DateTimeOffset.UtcNow;
+            // A saved/end-phase identity proves which match ended, not when video stopped.
+            // Preserve the last real clock receipt so the host can reject short captures;
+            // never refresh its age on an idle tick or substitute another match's clock.
+            var clock = _lastRecordingClock;
+            _lastEndedRecordingGameTimeSeconds = clock?.GameId == gameId ? clock.Value.Seconds : null;
+            _lastEndedRecordingObservedAt = clock?.GameId == gameId ? clock.Value.ObservedAt : null;
+            _lastEndedRecordingGameLengthSeconds = null;
+        }
+        // That event does bring the match's own length, which proves the end without a clock.
+        if (lengthSeconds > 0) _lastEndedRecordingGameLengthSeconds = lengthSeconds;
     }
 
     private void ClearRecordingContext(GamePhase? phase = null) => Volatile.Write(ref _recordingContext,
         new(null, false, null, _lastEndedRecordingGameId, DateTimeOffset.UtcNow,
             _lastEndedRecordingGameTimeSeconds, _lastEndedRecordingObservedAt, _lastEndedRecordingConfirmedAt,
-            null, phase?.ToString()));
+            null, phase?.ToString(), _lastEndedRecordingGameLengthSeconds));
 
     /// <summary>
     /// v2.17.25: true once the in-game Live Client Data API responds — i.e. the
